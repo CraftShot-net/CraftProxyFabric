@@ -2,6 +2,7 @@ package net.craftproxy.mod.client.managers;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import net.craftproxy.mod.CraftProxy;
+import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.Endpoints;
 import net.craftproxy.mod.client.dto.CosmeticEntryDto;
 import net.craftproxy.mod.client.dto.CosmeticsBatchResponseDto;
@@ -66,7 +67,7 @@ public class CapeManager {
     }
 
     public static Identifier getCapeForUUID(UUID uuid) {
-        if (uuid == null) return null;
+        if (uuid == null || !capesVisibleFor(uuid)) return null;
         String cosmeticId = EQUIPPED_CAPES.get(uuid);
 
         if (cosmeticId == null) {
@@ -88,6 +89,13 @@ public class CapeManager {
             new Thread(() -> downloadAndRegister(cosmeticId, url), "craftproxy-cape-download-" + cosmeticId).start();
         }
         return null;
+    }
+
+    /** Local display settings: the player can hide their own cape or everyone else's (only on this client). */
+    private static boolean capesVisibleFor(UUID uuid) {
+        Minecraft mc = Minecraft.getInstance();
+        boolean self = mc.getUser() != null && uuid.equals(mc.getUser().getProfileId());
+        return ClientSettings.get(self ? ClientSettings.Toggle.SHOW_OWN_CAPE : ClientSettings.Toggle.SHOW_OTHER_CAPES);
     }
 
     public static Identifier getLocalPlayerEquippedCape() {

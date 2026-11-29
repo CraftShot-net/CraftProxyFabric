@@ -1,0 +1,120 @@
+package net.craftproxy.mod.client.config;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * Player preferences of the CraftProxy client, stored in {@code config/craftproxy.json}.
+ * Every setting is a boolean toggle; unknown or missing keys fall back to their defaults,
+ * so new settings can be added without migrating old files.
+ */
+public final class ClientSettings {
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("craftproxy.json");
+
+    /** A boolean setting; {@code key} is the JSON key and the suffix of its translation keys. */
+    public enum Toggle {
+        // Privacy
+        APPEAR_OFFLINE("appear_offline", false),
+        DISCORD_PRESENCE("discord_presence", true),
+        DISCORD_SHOW_SERVER("discord_show_server", true),
+        // Notifications
+        MESSAGE_TOASTS("message_toasts", true),
+        WORLD_INVITE_TOASTS("world_invite_toasts", true),
+        // Cosmetics
+        SHOW_OWN_CAPE("show_own_cape", true),
+        SHOW_OTHER_CAPES("show_other_capes", true),
+        // Interface
+        MENU_BUTTONS("menu_buttons", true),
+        COMPACT_MENU_BUTTONS("compact_menu_buttons", false);
+
+        public final String key;
+        public final boolean defaultValue;
+
+        Toggle(String key, boolean defaultValue) {
+            this.key = key;
+            this.defaultValue = defaultValue;
+        }
+    }
+
+    private static final Map<Toggle, Boolean> VALUES = new LinkedHashMap<>();
+    private static final List<Consumer<Toggle>> LISTENERS = new ArrayList<>();
+    private static boolean loaded;
+
+    private ClientSettings() {
+    }
+
+    public static synchronized boolean get(Toggle toggle) {
+        ensureLoaded();
+        return VALUES.getOrDefault(toggle, toggle.defaultValue);
+    }
+
+    /** Changes a setting, saves the file and notifies listeners (on the calling thread). */
+    public static void set(Toggle toggle, boolean value) {
+        List<Consumer<Toggle>> listeners;
+        synchronized (ClientSettings.class) {
+            ensureLoaded();
+            if (VALUES.getOrDefault(toggle, toggle.defaultValue) == value) return;
+            VALUES.put(toggle, value);
+            save();
+            listeners = new ArrayList<>(LISTENERS);
+        }
+        for (Consumer<Toggle> listener : listeners) {
+            try {
+                listener.accept(toggle);
+            } catch (Exception e) {
+                System.err.println("[CraftProxy] Settings listener failed for " + toggle.key + ": " + e);
+            }
+        }
+    }
+
+    public static synchronized void addListener(Consumer<Toggle> listener) {
+        LISTENERS.add(listener);
+    }
+
+    private static void ensureLoaded() {
+        if (loaded) return;
+        loaded = true;
+        for (Toggle toggle : Toggle.values()) VALUES.put(toggle, toggle.defaultValue);
+        if (!Files.exists(FILE)) return;
+        try {
+            JsonObject json = JsonParser.parseString(Files.readString(FILE, StandardCharsets.UTF_8)).getAsJsonObject();
+            for (Toggle toggle : Toggle.values()) {
+                if (json.has(toggle.key) && json.get(toggle.key).isJsonPrimitive()) {
+                    VALUES.put(toggle, json.get(toggle.key).getAsBoolean());
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("[CraftProxy] Could not read " + FILE + ", using defaults: " + e.getMessage());
+        }
+    }
+
+    private static void save() {
+        JsonObject json = new JsonObject();
+        for (Map.Entry<Toggle, Boolean> entry : VALUES.entrySet()) {
+            json.addProperty(entry.getKey().key, entry.getValue());
+        }
+        try {
+            Files.createDirectories(FILE.getParent());
+            Path tmp = FILE.resolveSibling(FILE.getFileName() + ".tmp");
+            Files.writeString(tmp, GSON.toJson(json), StandardCharsets.UTF_8);
+            Files.move(tmp, FILE, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            System.err.println("[CraftProxy] Could not save " + FILE + ": " + e.getMessage());
+        }
+    }
+}

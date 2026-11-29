@@ -2,6 +2,7 @@ package net.craftproxy.mod.client.gui;
 
 import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.ui.Anim;
+import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiRender;
 //? if >=26.1 {
@@ -23,13 +24,24 @@ import java.util.function.IntSupplier;
 public class IconButton extends Button {
 
     private final Identifier icon;
+    private final Icon glyph;
     private final int iconSize;
     private final Anim hover = new Anim();
     private IntSupplier badge = () -> 0;
 
     public IconButton(int x, int y, int size, Identifier icon, Component tooltipMessage, OnPress onPress) {
+        this(x, y, size, icon, null, tooltipMessage, onPress);
+    }
+
+    /** Button showing one of the pixel-art {@link Icon} glyphs instead of a texture. */
+    public IconButton(int x, int y, int size, Icon glyph, Component tooltipMessage, OnPress onPress) {
+        this(x, y, size, null, glyph, tooltipMessage, onPress);
+    }
+
+    private IconButton(int x, int y, int size, Identifier icon, Icon glyph, Component tooltipMessage, OnPress onPress) {
         super(x, y, size, size, tooltipMessage, onPress, DEFAULT_NARRATION);
         this.icon = icon;
+        this.glyph = glyph;
         this.iconSize = Math.min(16, size - 4);
     }
 
@@ -69,7 +81,12 @@ public class IconButton extends Button {
 
         int iconX = x + (w - iconSize) / 2;
         int iconY = y + (h - iconSize) / 2 - Math.round(t);
-        graphics.blit(icon, iconX, iconY, 0.0F, 0.0F, iconSize, iconSize, iconSize, iconSize, iconSize, iconSize);
+        if (glyph != null) {
+            int scale = Math.max(1, iconSize / Math.max(glyph.width, glyph.height));
+            glyph.drawCentered(graphics, x + w / 2, y + h / 2 - Math.round(t), scale, Theme.mix(Theme.TEXT_SECONDARY, Theme.TEXT, t));
+        } else {
+            graphics.blit(icon, iconX, iconY, 0.0F, 0.0F, iconSize, iconSize, iconSize, iconSize, iconSize, iconSize);
+        }
         if (!this.active) {
             UiRender.fill(graphics, iconX, iconY, iconX + iconSize, iconY + iconSize, 0x99111318);
         }

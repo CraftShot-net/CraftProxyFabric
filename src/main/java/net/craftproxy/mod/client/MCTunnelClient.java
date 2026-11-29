@@ -3,6 +3,8 @@ package net.craftproxy.mod.client;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.craftproxy.mod.CraftProxy;
 import net.craftproxy.mod.client.compat.ClientCompat;
+import net.craftproxy.mod.client.config.ClientSettings;
+import net.craftproxy.mod.client.config.ClientSettings.Toggle;
 import net.craftproxy.mod.client.config.Endpoints;
 import net.craftproxy.mod.client.chat.ChatNotifications;
 import net.craftproxy.mod.client.chat.ChatServices;
@@ -10,12 +12,15 @@ import net.craftproxy.mod.client.chat.CraftShotChatService;
 import net.craftproxy.mod.client.dto.AuthResponseDto;
 import net.craftproxy.mod.client.gui.ChatToast;
 import net.craftproxy.mod.client.gui.IconButton;
+import net.craftproxy.mod.client.gui.LabeledButton;
 import net.craftproxy.mod.client.managers.FriendManager;
 import net.craftproxy.mod.client.managers.TunnelManager;
 import net.craftproxy.mod.client.managers.WardrobeManager;
 import net.craftproxy.mod.client.rpc.DiscordRPCManager;
+import net.craftproxy.mod.client.screens.SettingsScreen;
 import net.craftproxy.mod.client.screens.SocialScreen;
 import net.craftproxy.mod.client.screens.WardrobeScreen;
+import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.craftproxy.mod.client.utils.SkinManager;
 import net.fabricmc.api.ClientModInitializer;
@@ -78,6 +83,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
 
 public class MCTunnelClient implements ClientModInitializer {
     private static final String TRANSLATION_PREFIX = "message.craftproxy.client.";
@@ -100,6 +106,7 @@ public class MCTunnelClient implements ClientModInitializer {
     *///?}
     private static final KeyMapping openFriendsKey = registerKey(new KeyMapping("key.craftproxy.open_friends", KEYBOARD, InputConstants.KEY_I, CATEGORY));
     private static final KeyMapping openWardrobeKey = registerKey(new KeyMapping("key.craftproxy.open_wardrobe", KEYBOARD, InputConstants.KEY_H, CATEGORY));
+    private static final KeyMapping openSettingsKey = registerKey(new KeyMapping("key.craftproxy.open_settings", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
     // Hotkey pressed inside a menu; run on the next tick so the typed character does not reach the new screen.
     private static Runnable pendingHotkeyAction;
 
@@ -125,30 +132,15 @@ public class MCTunnelClient implements ClientModInitializer {
             lastKnownMcToken = mc.getUser().getAccessToken();
             authenticate(mc);
 
-            DiscordRPCManager.init();
+            if (ClientSettings.get(Toggle.DISCORD_PRESENCE)) DiscordRPCManager.init();
         });
 
+        ClientSettings.addListener(MCTunnelClient::onSettingChanged);
+
         ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-            if (screen instanceof PauseScreen) {
-                findButtonByText(screen, Component.translatable("menu.returnToGame").getString())
-                        .ifPresentOrElse(
-                                anchor -> {
-                                    int bx = anchor.getX() + anchor.getWidth() + MOD_BUTTON_MARGIN;
-                                    int by = anchor.getY();
-                                    addFriendsIconButton(screen, bx, by);
-                                    addWardrobeIconButton(screen, bx, by + 24);
-                                },
-                                () -> {
-                                    int bx = (scaledWidth / 2) + (204 / 2) + MOD_BUTTON_MARGIN;
-                                    addFriendsIconButton(screen, bx, MOD_BUTTON_COLUMN_TOP);
-                                    addWardrobeIconButton(screen, bx, MOD_BUTTON_COLUMN_TOP + 24);
-                                }
-                        );
-            } else if (screen instanceof TitleScreen) {
-                // Top-right corner: Friends, Wardrobe, Discord
-                addFriendsIconButton(screen, scaledWidth - 24, 6);
-                addWardrobeIconButton(screen, scaledWidth - 48, 6);
-                addDiscordIconButton(screen, scaledWidth - 72, 6);
+            if (ClientSettings.get(Toggle.MENU_BUTTONS)) {
+                if (screen instanceof PauseScreen) addPauseMenuButtons(screen, scaledWidth);
+                else if (screen instanceof TitleScreen) addTitleMenuButtons(screen, scaledWidth);
             }
 
             // Chat toasts are regular vanilla toasts; clicks are routed through the screen events
@@ -164,10 +156,12 @@ public class MCTunnelClient implements ClientModInitializer {
             // Vanilla only fires key mappings without an open screen, so menus get the hotkeys here.
             //? if >=1.21.9 {
             ScreenKeyboardEvents.allowKeyPress(screen).register((s, event) ->
-                    !handleMenuHotkey(s, openFriendsKey.matches(event), openWardrobeKey.matches(event)));
+                    !handleMenuHotkey(s, openFriendsKey.matches(event), openWardrobeKey.matches(event))
+                            && !handleSettingsHotkey(s, openSettingsKey.matches(event)));
             //?} else {
             /*ScreenKeyboardEvents.allowKeyPress(screen).register((s, key, scancode, modifiers) ->
-                    !handleMenuHotkey(s, openFriendsKey.matches(key, scancode), openWardrobeKey.matches(key, scancode)));
+                    !handleMenuHotkey(s, openFriendsKey.matches(key, scancode), openWardrobeKey.matches(key, scancode))
+                            && !handleSettingsHotkey(s, openSettingsKey.matches(key, scancode)));
             *///?}
         });
 
@@ -189,6 +183,12 @@ public class MCTunnelClient implements ClientModInitializer {
             while (openWardrobeKey.consumeClick()) {
                 if (ClientCompat.currentScreen() == null && apiToken != null) {
                     ClientCompat.setScreen(WardrobeScreen.getInstance());
+                }
+            }
+
+            while (openSettingsKey.consumeClick()) {
+                if (ClientCompat.currentScreen() == null) {
+                    SettingsScreen.open();
                 }
             }
 
@@ -327,6 +327,41 @@ public class MCTunnelClient implements ClientModInitializer {
         return true;
     }
 
+    /** Opens the settings from any menu, or closes them when they are already open. */
+    private static boolean handleSettingsHotkey(Screen screen, boolean settings) {
+        if (!settings || isTyping(screen)) return false;
+        pendingHotkeyAction = () -> {
+            Screen current = ClientCompat.currentScreen();
+            if (current instanceof SettingsScreen settingsScreen) {
+                settingsScreen.onClose();
+                return;
+            }
+            if (current instanceof AbstractContainerScreen<?>) {
+                current.onClose();
+                ClientCompat.setScreen(new SettingsScreen(null));
+                return;
+            }
+            SettingsScreen.open();
+        };
+        return true;
+    }
+
+    /** Applies settings that have an effect outside the settings screen right away. */
+    private static void onSettingChanged(Toggle toggle) {
+        Minecraft mc = Minecraft.getInstance();
+        switch (toggle) {
+            case APPEAR_OFFLINE -> {
+                if (apiToken != null && FriendManager.isInitialized()) {
+                    FriendManager.getInstance().reportCurrentPresence();
+                }
+            }
+            case DISCORD_PRESENCE -> DiscordRPCManager.setEnabled(ClientSettings.get(Toggle.DISCORD_PRESENCE));
+            case DISCORD_SHOW_SERVER -> DiscordRPCManager.updateDiscordPresence(mc);
+            default -> {
+            }
+        }
+    }
+
     private static boolean isTyping(Screen screen) {
         if (screen instanceof AbstractSignEditScreen || screen instanceof BookEditScreen || screen instanceof KeyBindsScreen) return true;
         for (GuiEventListener child : screen.children()) {
@@ -354,23 +389,122 @@ public class MCTunnelClient implements ClientModInitializer {
                 .findFirst();
     }
 
-    private static void addFriendsIconButton(Screen screen, int x, int y) {
-        IconButton friendsButton = new IconButton(x, y, 20, FRIENDS_ICON, tr("open_friends_button"), button -> {
-            if (apiToken != null) {
-                ClientCompat.setScreen(SocialScreen.getInstance());
+    // --- Menu buttons ---------------------------------------------------------------------
+    // Labeled column like other client mods use; falls back to the compact icon row when the
+    // player prefers it or the column would not fit next to the vanilla buttons.
+
+    private static final int MENU_BUTTON_H = 20;
+    private static final int MENU_BUTTON_STEP = 24;
+
+    /** One entry of the menu button column. */
+    private record MenuEntry(Component label, Identifier texture, Icon glyph, Button.OnPress onPress,
+                             boolean needsConnection, IntSupplier badge) {
+    }
+
+    private static MenuEntry socialEntry() {
+        return new MenuEntry(tr("open_friends_button"), FRIENDS_ICON, null, button -> {
+            if (apiToken != null) ClientCompat.setScreen(SocialScreen.getInstance());
+        }, true, MCTunnelClient::pendingSocialCount);
+    }
+
+    private static MenuEntry wardrobeEntry() {
+        return new MenuEntry(tr("open_wardrobe_button"), WARDROBE_ICON, null, button -> {
+            if (apiToken != null) ClientCompat.setScreen(WardrobeScreen.getInstance());
+        }, true, () -> 0);
+    }
+
+    private static MenuEntry settingsEntry() {
+        return new MenuEntry(tr("open_settings_button"), null, Icon.GEAR, button -> SettingsScreen.open(), false, () -> 0);
+    }
+
+    private static MenuEntry discordEntry(Screen screen) {
+        //? if >=1.20.5 {
+        Button.OnPress open = ConfirmLinkScreen.confirmLink(screen, URI.create(DISCORD_URL), false);
+        //?} else {
+        /*Button.OnPress open = ConfirmLinkScreen.confirmLink(DISCORD_URL, screen, false);
+        *///?}
+        return new MenuEntry(tr("open_discord_button"), DISCORD_ICON, null, open, false, () -> 0);
+    }
+
+    /** Title screen: labeled column right of the main buttons, or icons in the top-right corner. */
+    private static void addTitleMenuButtons(Screen screen, int width) {
+        List<MenuEntry> entries = List.of(socialEntry(), wardrobeEntry(), settingsEntry(), discordEntry(screen));
+        Optional<AbstractWidget> anchor = findButtonByText(screen, Component.translatable("menu.singleplayer").getString());
+        int columnW = labeledWidth(entries);
+        if (!ClientSettings.get(Toggle.COMPACT_MENU_BUTTONS) && anchor.isPresent()) {
+            int top = anchor.get().getY();
+            int bottom = top + entries.size() * MENU_BUTTON_STEP;
+            int x = rightEdgeOfRow(screen, anchor.get().getX(), top, bottom) + 8;
+            if (x + columnW <= width - 4) {
+                addColumn(screen, entries, x, top, columnW);
+                return;
             }
-        }).badge(MCTunnelClient::pendingSocialCount);
+        }
+        // Compact: right to left in the top-right corner.
+        for (int i = 0; i < entries.size(); i++) {
+            addMenuButton(screen, entries.get(i), width - 24 - i * 24, 6, 0);
+        }
+    }
 
-        friendsButton.active = apiToken != null;
-        friendsButton.setTooltip(Tooltip.create(apiToken != null ? tr("open_friends_button") : tr("not_connected")));
+    /** Pause menu: column right of the vanilla buttons, labeled when it fits. */
+    private static void addPauseMenuButtons(Screen screen, int width) {
+        List<MenuEntry> entries = List.of(socialEntry(), wardrobeEntry(), settingsEntry());
+        Optional<AbstractWidget> anchor = findButtonByText(screen, Component.translatable("menu.returnToGame").getString());
+        int x = anchor.map(a -> a.getX() + a.getWidth()).orElse(width / 2 + 102) + MOD_BUTTON_MARGIN;
+        int y = anchor.map(AbstractWidget::getY).orElse(MOD_BUTTON_COLUMN_TOP);
+        int columnW = labeledWidth(entries);
+        boolean labeled = !ClientSettings.get(Toggle.COMPACT_MENU_BUTTONS) && x + 2 + columnW <= width - 4;
+        if (labeled) addColumn(screen, entries, x + 2, y, columnW);
+        else addColumn(screen, entries, x, y, 0);
+    }
 
-        widgetsOf(screen).add(friendsButton);
+    /**
+     * Rightmost edge of the widgets that start right of {@code fromX} and overlap the rows
+     * {@code top..bottom}, so the column also clears small icon buttons next to the main
+     * buttons (e.g. accessibility).
+     */
+    private static int rightEdgeOfRow(Screen screen, int fromX, int top, int bottom) {
+        int right = fromX;
+        for (AbstractWidget widget : widgetsOf(screen)) {
+            if (!widget.visible || widget.getX() < fromX) continue;
+            if (widget.getY() >= bottom || widget.getY() + widget.getHeight() <= top) continue;
+            right = Math.max(right, widget.getX() + widget.getWidth());
+        }
+        return right;
+    }
 
-        ScreenEvents.afterTick(screen).register(s -> {
-            boolean connected = apiToken != null;
-            friendsButton.active = connected;
-            friendsButton.setTooltip(Tooltip.create(connected ? tr("open_friends_button") : tr("not_connected")));
-        });
+    private static int labeledWidth(List<MenuEntry> entries) {
+        return LabeledButton.widthFor(Minecraft.getInstance().font, entries.stream().map(MenuEntry::label).toArray(Component[]::new));
+    }
+
+    /** Stacks the entries vertically; {@code labeledWidth} 0 means square icon buttons. */
+    private static void addColumn(Screen screen, List<MenuEntry> entries, int x, int y, int labeledWidth) {
+        for (int i = 0; i < entries.size(); i++) {
+            addMenuButton(screen, entries.get(i), x, y + i * MENU_BUTTON_STEP, labeledWidth);
+        }
+    }
+
+    private static void addMenuButton(Screen screen, MenuEntry entry, int x, int y, int labeledWidth) {
+        Button button;
+        if (labeledWidth > 0) {
+            button = new LabeledButton(x, y, labeledWidth, MENU_BUTTON_H, entry.label(), entry.texture(), entry.glyph(), entry.onPress())
+                    .badge(entry.badge());
+        } else {
+            IconButton icon = entry.texture() != null
+                    ? new IconButton(x, y, MENU_BUTTON_H, entry.texture(), entry.label(), entry.onPress())
+                    : new IconButton(x, y, MENU_BUTTON_H, entry.glyph(), entry.label(), entry.onPress());
+            button = icon.badge(entry.badge());
+        }
+        // A labeled button already says what it does; it only needs a tooltip to explain why it is disabled.
+        Runnable refresh = () -> {
+            boolean usable = !entry.needsConnection() || apiToken != null;
+            button.active = usable;
+            if (!usable) button.setTooltip(Tooltip.create(tr("not_connected")));
+            else button.setTooltip(labeledWidth > 0 ? null : Tooltip.create(entry.label()));
+        };
+        refresh.run();
+        widgetsOf(screen).add(button);
+        if (entry.needsConnection()) ScreenEvents.afterTick(screen).register(s -> refresh.run());
     }
 
     // Friend requests plus world invites, shown as badge on the friends button.
@@ -380,43 +514,6 @@ public class MCTunnelClient implements ClientModInitializer {
         return manager.getCachedPendingRequests().size()
                 + manager.getCachedWorldInvites().size()
                 + ChatServices.get().unreadTotal();
-    }
-
-    private static void addWardrobeIconButton(Screen screen, int x, int y) {
-        IconButton wardrobeButton = new IconButton(x, y, 20, WARDROBE_ICON, tr("open_wardrobe_button"), button -> {
-            if (apiToken != null) {
-                ClientCompat.setScreen(WardrobeScreen.getInstance());
-            }
-        });
-
-        wardrobeButton.active = apiToken != null;
-        wardrobeButton.setTooltip(Tooltip.create(apiToken != null ? tr("open_wardrobe_button") : tr("not_connected")));
-
-        widgetsOf(screen).add(wardrobeButton);
-
-        ScreenEvents.afterTick(screen).register(s -> {
-            boolean connected = apiToken != null;
-            wardrobeButton.active = connected;
-            wardrobeButton.setTooltip(Tooltip.create(connected ? tr("open_wardrobe_button") : tr("not_connected")));
-        });
-    }
-
-    private static void addDiscordIconButton(Screen screen, int x, int y) {
-        IconButton discordButton = new IconButton(
-                x,
-                y,
-                20,
-                DISCORD_ICON,
-                tr("open_discord_button"),
-                //? if >=1.20.5 {
-                ConfirmLinkScreen.confirmLink(screen, URI.create(DISCORD_URL), false)
-                //?} else {
-                /*ConfirmLinkScreen.confirmLink(DISCORD_URL, screen, false)
-                *///?}
-        );
-        discordButton.setTooltip(Tooltip.create(tr("open_discord_button")));
-
-        widgetsOf(screen).add(discordButton);
     }
 
     public static MCTunnelClient getInstance() {

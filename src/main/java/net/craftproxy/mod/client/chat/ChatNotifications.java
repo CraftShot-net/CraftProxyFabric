@@ -1,5 +1,6 @@
 package net.craftproxy.mod.client.chat;
 
+import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.gui.ChatToast;
 import net.craftproxy.mod.client.managers.FriendManager;
 import net.minecraft.client.Minecraft;
@@ -18,6 +19,7 @@ public final class ChatNotifications {
 
     /** Called on a network thread; toasts must be added on the render thread. */
     private static void show(ChatMessage message) {
+        if (!ClientSettings.get(ClientSettings.Toggle.MESSAGE_TOASTS)) return;
         String sender = senderName(message.friendId());
         Minecraft.getInstance().execute(() ->
                 ChatToast.show(message.friendId(), sender, message.previewText()));

@@ -1,5 +1,6 @@
 package net.craftproxy.mod.client.rpc;
 
+import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.Endpoints;
 import net.minecraft.client.Minecraft;
 
@@ -47,8 +48,17 @@ public class DiscordRPCManager {
         SCHEDULER.execute(() -> attemptConnect(1));
     }
 
+    /** Turns Rich Presence on or off from the settings; the IPC work runs off the render thread. */
+    public static void setEnabled(boolean enabled) {
+        SCHEDULER.execute(() -> {
+            if (enabled) init();
+            else shutdown();
+        });
+    }
+
     private static void attemptConnect(int attempt) {
-        if (started) {
+        // Disabled in the settings while a retry was still pending.
+        if (started || !initCalled) {
             return;
         }
 
@@ -57,6 +67,8 @@ public class DiscordRPCManager {
         if (ok) {
             started = true;
             presence.setStart(System.currentTimeMillis() / 1000L);
+            // Show the current state right away instead of waiting for the next heartbeat.
+            updateDiscordPresence(Minecraft.getInstance());
             return;
         }
 
@@ -108,14 +120,14 @@ public class DiscordRPCManager {
     /**
      * Stops the Discord IPC connection. Call on shutdown / when the module is disabled.
      */
-    public static void shutdown() {
+    public static synchronized void shutdown() {
+        initCalled = false;
         if (!started) {
             return;
         }
 
         CraftProxyDiscordIPC.stop();
         started = false;
-        initCalled = false;
         currentContextKey = null;
     }
 
@@ -154,10 +166,13 @@ public class DiscordRPCManager {
                 // Use the actual ip (when known) as the context key so switching between two of our
                 // own hosted worlds still resets the timer; fall back to a fixed key when ip is null.
                 updatePresence(version, "In World", max, max, "own-network:" + (ip != null ? ip : "unknown"));
-            } else {
+            } else if (ClientSettings.get(ClientSettings.Toggle.DISCORD_SHOW_SERVER)) {
                 // Any other, actually global/public server: just show the IP.
                 // The IP itself is a perfectly stable context key here.
                 updatePresence(version, ip, 0, 0, "public:" + ip);
+            } else {
+                // The player hides server addresses; still keep the timer per server.
+                updatePresence(version, "In Multiplayer", 0, 0, "public:" + ip);
             }
             return;
         }

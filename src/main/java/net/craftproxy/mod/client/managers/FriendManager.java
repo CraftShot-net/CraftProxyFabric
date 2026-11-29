@@ -1,6 +1,7 @@
 package net.craftproxy.mod.client.managers;
 
 import net.craftproxy.mod.client.MCTunnelClient;
+import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.gui.WorldInviteToast;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.craftproxy.mod.client.utils.SkinManager;
@@ -293,6 +294,7 @@ public class FriendManager {
     }
 
     private void showWorldInviteToast(WorldInviteDto invite) {
+        if (!ClientSettings.get(ClientSettings.Toggle.WORLD_INVITE_TOASTS)) return;
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.execute(() -> WorldInviteToast.show(
                 invite.hostName(),
@@ -407,16 +409,28 @@ public class FriendManager {
     // Presence goes to both backends: CraftShot for new mod versions and the website, CraftProxy
     // so friends on old mod versions still see us online (and our world invites get cleaned up).
 
+    // With "appear offline" enabled the player keeps reporting offline, so friends never see them online.
+
     public void setIngameOnline() {
-        reportPresence("online");
+        reportPresence(appearOffline() ? "offline" : "online");
     }
 
     public void sendHeartbeat() {
+        if (appearOffline()) return;
         reportPresence("heartbeat");
     }
 
     public CompletableFuture<Boolean> setIngameOffline() {
         return reportPresence("offline");
+    }
+
+    /** Sends the presence matching the current "appear offline" setting, e.g. right after it changed. */
+    public void reportCurrentPresence() {
+        setIngameOnline();
+    }
+
+    private static boolean appearOffline() {
+        return ClientSettings.get(ClientSettings.Toggle.APPEAR_OFFLINE);
     }
 
     /** Completes with whether CraftShot accepted the update; the CraftProxy call is best effort. */

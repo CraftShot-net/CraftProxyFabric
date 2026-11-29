@@ -74,6 +74,7 @@ public class WardrobeScreen extends UiScreen {
     private WardrobePreviewWidget previewWidget;
     private Supplier<SkinData> cachedSkinSupplier;
     private UiButton closeButton;
+    private UiButton settingsButton;
     private UiTextField codeField;
     private UiButton redeemButton;
     private final ScrollArea gridScroll = new ScrollArea();
@@ -119,6 +120,8 @@ public class WardrobeScreen extends UiScreen {
 
         closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, () -> ClientCompat.setScreen(null))
                 .bounds(wx + ww - 24, wy + 6, 18, 18);
+        settingsButton = UiButton.icon(Icon.GEAR, UiButton.Style.GHOST, Component.translatable("screen.craftproxy.settings.open").getString(), SettingsScreen::open)
+                .bounds(closeButton.x - 22, wy + 6, 18, 18);
 
         // Promo code box at the bottom of the category sidebar.
         String code = codeField != null ? codeField.getValue() : "";
@@ -388,7 +391,8 @@ public class WardrobeScreen extends UiScreen {
         for (PlayerCosmeticEntryDto c : cosmetics) if (c.equipped()) equipped++;
         String summary = trs(cosmetics.size() == 1 ? "summary.one" : "summary", cosmetics.size(), equipped);
         int sx = wx + 32 + this.font.width(title) + 8;
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, summary, closeButton.x - sx - 8), sx, wy + 11, Theme.TEXT_MUTED);
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, summary, settingsButton.x - sx - 8), sx, wy + 11, Theme.TEXT_MUTED);
+        drawButton(g, settingsButton, mx, my);
         drawButton(g, closeButton, mx, my);
         UiRender.divider(g, wx + 1, wx + ww - 1, headerBottom - 1, Theme.BORDER);
     }
@@ -628,7 +632,7 @@ public class WardrobeScreen extends UiScreen {
     protected boolean onMouseClicked(double mx, double my, int button) {
         if (button != 0) return false;
         if (gridScroll.mouseClicked(mx, my)) return true;
-        if (closeButton.click(mx, my) || redeemButton.click(mx, my)) return true;
+        if (closeButton.click(mx, my) || settingsButton.click(mx, my) || redeemButton.click(mx, my)) return true;
         if (clickField(codeField, mx, my)) return true;
         return hits.click(mx, my, button);
     }

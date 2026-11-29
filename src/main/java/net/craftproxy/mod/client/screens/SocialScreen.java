@@ -146,6 +146,7 @@ public class SocialScreen extends UiScreen {
     private UiTextField searchField;
     private UiTextField chatField;
     private UiButton closeButton;
+    private UiButton settingsButton;
     private UiButton addButton;
     private UiButton sendButton;
     private UiButton imageButton;
@@ -205,6 +206,7 @@ public class SocialScreen extends UiScreen {
         this.addRenderableWidget(chatField.box);
 
         closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, () -> ClientCompat.setScreen(null));
+        settingsButton = UiButton.icon(Icon.GEAR, UiButton.Style.GHOST, Component.translatable("screen.craftproxy.settings.open").getString(), SettingsScreen::open);
         addButton = UiButton.icon(Icon.USER_ADD, UiButton.Style.SECONDARY, null, this::addFromSearch)
                 .tooltip(() -> {
                     String name = searchName();
@@ -245,6 +247,7 @@ public class SocialScreen extends UiScreen {
         int sx = wx + 8;
         int sideInner = sideW - 16;
         closeButton.bounds(wx + ww - 24, wy + 6, 18, 18);
+        settingsButton.bounds(closeButton.x - 22, wy + 6, 18, 18);
         searchField.setBounds(sx, headerBottom + 8, sideInner - 22, 18);
         addButton.bounds(sx + sideInner - 18, headerBottom + 8, 18, 18);
 
@@ -837,7 +840,8 @@ public class SocialScreen extends UiScreen {
         String summary = trs(friends.size() == 1 ? "header.summary.one" : "header.summary", online, friends.size());
         int sx = wx + 32 + this.font.width(title) + 8;
         UiRender.roundRect(g, sx, wy + 10, 3, 3, 1, online > 0 ? Theme.ONLINE : Theme.OFFLINE);
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, summary, closeButton.x - sx - 16), sx + 7, wy + 11, Theme.TEXT_MUTED);
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, summary, settingsButton.x - sx - 16), sx + 7, wy + 11, Theme.TEXT_MUTED);
+        drawButton(g, settingsButton, mx, my);
         drawButton(g, closeButton, mx, my);
         UiRender.divider(g, wx + 1, wx + ww - 1, headerBottom - 1, Theme.BORDER);
     }
@@ -1543,7 +1547,7 @@ public class SocialScreen extends UiScreen {
         if (button == 0) {
             if (listScroll.mouseClicked(mx, my) || chatScroll.mouseClicked(mx, my)) return true;
             if (imageButton.visible && imageButton.click(mx, my)) return true;
-            for (UiButton b : new UiButton[]{closeButton, addButton, sendButton, inviteButton, moreButton}) {
+            for (UiButton b : new UiButton[]{closeButton, settingsButton, addButton, sendButton, inviteButton, moreButton}) {
                 if (b.click(mx, my)) return true;
             }
             if (clickField(searchField, mx, my) || clickField(chatField, mx, my)) return true;
