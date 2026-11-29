@@ -17,6 +17,7 @@ import io.netty.handler.timeout.IdleStateHandler;
 import io.netty.util.AttributeKey;
 import net.minecraft.network.chat.Component;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.server.IntegratedServer;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -45,25 +46,38 @@ public class TunnelClient {
     private static final String prefix = "§7(§6CraftProxy§7) ";
 
     public void connect(Consumer<String> onReady) {
+        // A previous tunnel (or its pending reconnect) must be gone first, otherwise two control
+        // connections of the same host replace each other on the server in a loop.
+        if (group != null) {
+            disconnect();
+        }
         this.onReadyCallback = onReady;
         this.intentionalDisconnect = false;
-        this.group = new NioEventLoopGroup(2);
-        doConnect();
+        NioEventLoopGroup newGroup = new NioEventLoopGroup(2);
+        this.group = newGroup;
+        doConnect(newGroup);
     }
 
-    private void doConnect() {
+    private void doConnect(NioEventLoopGroup owner) {
+        if (owner != group || intentionalDisconnect) {
+            return;
+        }
         Bootstrap bootstrap = new Bootstrap();
-        bootstrap.group(group).channel(NioSocketChannel.class).handler(new ChannelInitializer<SocketChannel>() {
+        bootstrap.group(owner).channel(NioSocketChannel.class).handler(new ChannelInitializer<SocketChannel>() {
             @Override
             protected void initChannel(SocketChannel ch) {
-                ch.pipeline().addLast(new IdleStateHandler(0, 0, 40), new LineBasedFrameDecoder(8192), new StringDecoder(StandardCharsets.UTF_8), new StringEncoder(StandardCharsets.UTF_8), new ControlHandler());
+                ch.pipeline().addLast(new IdleStateHandler(0, 0, 40), new LineBasedFrameDecoder(8192), new StringDecoder(StandardCharsets.UTF_8), new StringEncoder(StandardCharsets.UTF_8), new ControlHandler(owner));
             }
         });
 
         bootstrap.connect(SERVER_HOST, CONTROL_PORT).addListener((ChannelFuture f) -> {
+            if (owner != group || intentionalDisconnect) {
+                if (f.isSuccess()) f.channel().close();
+                return;
+            }
             if (f.isSuccess()) {
                 controlChannel = f.channel();
-                
+
                 new Thread(() -> {
                     try {
                         String mcToken = Minecraft.getInstance().getUser().getAccessToken();
@@ -87,14 +101,15 @@ public class TunnelClient {
                 
                 connected = true;
             } else {
-                scheduleReconnect();
+                scheduleReconnect(owner);
             }
         });
     }
 
-    private void scheduleReconnect() {
-        if (!intentionalDisconnect && group != null && !group.isShuttingDown()) {
-            group.schedule(this::doConnect, 5, TimeUnit.SECONDS);
+    /** Reconnects only the tunnel that is still current; a replaced or stopped one stays down. */
+    private void scheduleReconnect(NioEventLoopGroup owner) {
+        if (!intentionalDisconnect && owner == group && !owner.isShuttingDown()) {
+            owner.schedule(() -> doConnect(owner), 5, TimeUnit.SECONDS);
         }
     }
 
@@ -102,7 +117,9 @@ public class TunnelClient {
         intentionalDisconnect = true;
         connected = false;
         assignedHostname = null;
-        if (controlChannel != null) controlChannel.close();
+        Channel channel = controlChannel;
+        controlChannel = null;
+        if (channel != null) channel.close();
         if (group != null) group.shutdownGracefully();
         group = null;
     }
@@ -116,6 +133,12 @@ public class TunnelClient {
     }
 
     private class ControlHandler extends SimpleChannelInboundHandler<String> {
+
+        private final NioEventLoopGroup owner;
+
+        ControlHandler(NioEventLoopGroup owner) {
+            this.owner = owner;
+        }
 
         @Override
         public void userEventTriggered(ChannelHandlerContext ctx, Object evt) throws Exception {
@@ -181,6 +204,10 @@ public class TunnelClient {
 
         @Override
         public void channelInactive(ChannelHandlerContext ctx) {
+            // An old connection that was already replaced must not touch the state of the current one
+            if (ctx.channel() != controlChannel || owner != group) {
+                return;
+            }
             connected = false;
             assignedHostname = null;
             if (!intentionalDisconnect) {
@@ -190,13 +217,25 @@ public class TunnelClient {
                         ClientCompat.chat(Component.literal(prefix + "§c" + tr("reconnecting").getString()));
                     }
                 });
-                scheduleReconnect();
+                scheduleReconnect(owner);
             }
         }
     }
 
     private static Component tr(String key, Object... args) {
         return Component.translatable(TRANSLATION_PREFIX + key, args);
+    }
+
+    /**
+     * Port of the world that is open to LAN. Normally the mod opened it on {@link ClientCompat#LAN_PORT},
+     * but a world the player already opened to LAN themselves keeps its own (random) port.
+     */
+    private static int localServerPort() {
+        IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();
+        if (server != null && server.isPublished() && server.getPort() > 0) {
+            return server.getPort();
+        }
+        return ClientCompat.LAN_PORT;
     }
 
     private void openBridge(String sessionId, String playerIp) {
@@ -254,11 +293,13 @@ public class TunnelClient {
                             }
                         });
 
-                local.connect("127.0.0.1", 25565).addListener((ChannelFuture f) -> {
+                int localPort = localServerPort();
+                local.connect("127.0.0.1", localPort).addListener((ChannelFuture f) -> {
                     ctx.executor().execute(() -> {
                         if (f.isSuccess()) {
                             io.netty.channel.Channel localChannel = f.channel();
-                            controlChannel.writeAndFlush("READY " + sessionId + "\n");
+                            Channel control = controlChannel;
+                            if (control != null) control.writeAndFlush("READY " + sessionId + "\n");
                             ctx.pipeline().addLast(new RelayHandler(localChannel));
 
                             for (ByteBuf queuedMsg : queue) {
@@ -270,7 +311,7 @@ public class TunnelClient {
 
                             ctx.channel().config().setAutoRead(true);
                         } else {
-                            System.err.println("[CraftProxy] FATAL: Failed to connect to local Minecraft server on 127.0.0.1:25565! Cause: " + f.cause());
+                            System.err.println("[CraftProxy] FATAL: Failed to connect to local Minecraft server on 127.0.0.1:" + localPort + "! Cause: " + f.cause());
                             if (f.cause() != null) {
                                 f.cause().printStackTrace();
                             }
