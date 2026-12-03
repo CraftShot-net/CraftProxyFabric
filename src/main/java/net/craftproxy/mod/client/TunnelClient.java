@@ -22,12 +22,15 @@ import net.minecraft.client.server.IntegratedServer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.UUID;
 import java.util.Map;
 import java.util.HashMap;
 import net.craftproxy.mod.client.utils.HttpUtils;
+import net.craftproxy.mod.client.utils.MojangSession;
 
 public class TunnelClient {
     private static final String TRANSLATION_PREFIX = "message.craftproxy.tunnel.";
@@ -43,6 +46,8 @@ public class TunnelClient {
     private volatile boolean connected = false;
     private volatile boolean intentionalDisconnect = false;
     private Consumer<String> onReadyCallback;
+    /** How long to wait for the challenge; tunnel servers before the update send none. */
+    private static final long CHALLENGE_WAIT_SECONDS = 3;
     private static final String prefix = "§7(§6CraftProxy§7) ";
 
     public void connect(Consumer<String> onReady) {
@@ -62,11 +67,13 @@ public class TunnelClient {
         if (owner != group || intentionalDisconnect) {
             return;
         }
+        // The server id the tunnel server hands out for this connection's login (CHALLENGE line).
+        CompletableFuture<String> challenge = new CompletableFuture<>();
         Bootstrap bootstrap = new Bootstrap();
         bootstrap.group(owner).channel(NioSocketChannel.class).handler(new ChannelInitializer<SocketChannel>() {
             @Override
             protected void initChannel(SocketChannel ch) {
-                ch.pipeline().addLast(new IdleStateHandler(0, 0, 40), new LineBasedFrameDecoder(8192), new StringDecoder(StandardCharsets.UTF_8), new StringEncoder(StandardCharsets.UTF_8), new ControlHandler(owner));
+                ch.pipeline().addLast(new IdleStateHandler(0, 0, 40), new LineBasedFrameDecoder(8192), new StringDecoder(StandardCharsets.UTF_8), new StringEncoder(StandardCharsets.UTF_8), new ControlHandler(owner, challenge));
             }
         });
 
@@ -80,18 +87,16 @@ public class TunnelClient {
 
                 new Thread(() -> {
                     try {
-                        String mcToken = Minecraft.getInstance().getUser().getAccessToken();
                         String username = Minecraft.getInstance().getUser().getName();
-                        String uuid = Minecraft.getInstance().getUser().getProfileId().toString().replace("-", "");
-                        String serverId = UUID.randomUUID().toString().replace("-", "");
+                        String serverId;
+                        try {
+                            serverId = challenge.get(CHALLENGE_WAIT_SECONDS, TimeUnit.SECONDS);
+                        } catch (TimeoutException e) {
+                            // Tunnel server before the update: it still accepts the old login once.
+                            serverId = MojangSession.legacyServerId();
+                        }
 
-                        HttpUtils mojangApi = new HttpUtils(Endpoints.mojangSession());
-                        Map<String, String> joinBody = new HashMap<>();
-                        joinBody.put("accessToken", mcToken);
-                        joinBody.put("selectedProfile", uuid);
-                        joinBody.put("serverId", serverId);
-
-                        mojangApi.post("/session/minecraft/join", joinBody);
+                        MojangSession.join(serverId);
 
                         controlChannel.writeAndFlush("LOGIN " + username + " " + serverId + "\n");
                     } catch (Exception e) {
@@ -136,8 +141,11 @@ public class TunnelClient {
 
         private final NioEventLoopGroup owner;
 
-        ControlHandler(NioEventLoopGroup owner) {
+        private final CompletableFuture<String> challenge;
+
+        ControlHandler(NioEventLoopGroup owner, CompletableFuture<String> challenge) {
             this.owner = owner;
+            this.challenge = challenge;
         }
 
         @Override
@@ -159,7 +167,10 @@ public class TunnelClient {
         protected void channelRead0(ChannelHandlerContext ctx, String msg) {
             msg = msg.trim();
 
-            if (msg.startsWith("OK ")) {
+            if (msg.startsWith("CHALLENGE ")) {
+                challenge.complete(msg.substring(10).trim());
+
+            } else if (msg.startsWith("OK ")) {
                 assignedHostname = msg.substring(3);
                 if (onReadyCallback != null) onReadyCallback.accept(assignedHostname);
 

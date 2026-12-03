@@ -14,6 +14,7 @@ import net.craftproxy.mod.client.gui.ChatToast;
 import net.craftproxy.mod.client.gui.IconButton;
 import net.craftproxy.mod.client.gui.LabeledButton;
 import net.craftproxy.mod.client.managers.FriendManager;
+import net.craftproxy.mod.client.utils.MojangSession;
 import net.craftproxy.mod.client.managers.ModBadgeManager;
 import net.craftproxy.mod.client.managers.TunnelManager;
 import net.craftproxy.mod.client.managers.WardrobeManager;
@@ -545,28 +546,38 @@ public class MCTunnelClient implements ClientModInitializer {
         authenticate(Minecraft.getInstance());
     }
 
+    private record ChallengeResponse(String server_id) {
+    }
+
+    /** Server id to log in with: a one-time challenge from the backend, or the old format if it has none yet. */
+    private static String requestLoginChallenge(HttpUtils api) {
+        try {
+            HttpUtils.Response res = api.post("/auth/minecraft/challenge", Map.of());
+            if (res.isSuccessful()) {
+                ChallengeResponse challenge = res.as(ChallengeResponse.class);
+                if (challenge != null && challenge.server_id() != null && !challenge.server_id().isBlank()) {
+                    return challenge.server_id();
+                }
+            }
+            System.err.println("[CraftProxy] No login challenge (" + res.status() + "), using the old login");
+        } catch (Exception e) {
+            System.err.println("[CraftProxy] No login challenge (" + e.getMessage() + "), using the old login");
+        }
+        return MojangSession.legacyServerId();
+    }
+
     public static void authenticate(Minecraft mc) {
         new Thread(() -> {
             try {
-                String mcToken = mc.getUser().getAccessToken();
                 String username = mc.getUser().getName();
-                String uuid = mc.getUser().getProfileId().toString().replace("-", "");
-                String serverId = UUID.randomUUID().toString().replace("-", "");
+                HttpUtils api = new HttpUtils(Endpoints.craftProxyBackend());
+                String serverId = requestLoginChallenge(api);
 
-                HttpUtils mojangApi = new HttpUtils(Endpoints.mojangSession());
-                Map<String, String> joinBody = new HashMap<>();
-                joinBody.put("accessToken", mcToken);
-                joinBody.put("selectedProfile", uuid);
-                joinBody.put("serverId", serverId);
-
-                HttpUtils.Response mojangRes = mojangApi.post("/session/minecraft/join", joinBody);
-
-                if (!mojangRes.isSuccessful() && mojangRes.status() != 204) {
-                    System.err.println("[CraftProxy] Mojang join failed: " + mojangRes.status());
+                if (!MojangSession.join(serverId)) {
+                    System.err.println("[CraftProxy] Mojang join failed");
                     return;
                 }
 
-                HttpUtils api = new HttpUtils(Endpoints.craftProxyBackend());
                 Map<String, String> body = new HashMap<>();
                 body.put("username", username);
                 body.put("server_id", serverId);
