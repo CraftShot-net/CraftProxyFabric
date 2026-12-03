@@ -1,9 +1,8 @@
 package net.craftproxy.mod.client.utils;
 
-import net.craftproxy.mod.client.config.Endpoints;
+import com.mojang.authlib.exceptions.AuthenticationException;
 import net.minecraft.client.Minecraft;
 
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -13,6 +12,10 @@ import java.util.UUID;
  * <p>
  * The server id comes from the CraftProxy server (a challenge). Otherwise a Minecraft server, which
  * learns the server id of everyone who joins it, could pass a player's id on and log in as them.
+ * <p>
+ * The join goes through Minecraft's own session service, so it reaches whatever session server the
+ * launcher set up. A sandboxing launcher (Modrinth's sandbox) hands the game a token for its own
+ * auth proxy; sent straight to Mojang, that token is rejected.
  */
 public final class MojangSession {
 
@@ -22,12 +25,20 @@ public final class MojangSession {
     /** Tells Mojang that this player joins {@code serverId}; returns whether Mojang accepted it. */
     public static boolean join(String serverId) {
         Minecraft mc = Minecraft.getInstance();
-        HttpUtils mojangApi = new HttpUtils(Endpoints.mojangSession());
-        HttpUtils.Response res = mojangApi.post("/session/minecraft/join", Map.of(
-                "accessToken", mc.getUser().getAccessToken(),
-                "selectedProfile", mc.getUser().getProfileId().toString().replace("-", ""),
-                "serverId", serverId));
-        return res.isSuccessful();
+        String accessToken = mc.getUser().getAccessToken();
+        try {
+            //? if >=1.21.11 {
+            mc.services().sessionService().joinServer(mc.getUser().getProfileId(), accessToken, serverId);
+            //?} else if >=1.20.2 {
+            /*mc.getMinecraftSessionService().joinServer(mc.getUser().getProfileId(), accessToken, serverId);
+            *///?} else {
+            /*mc.getMinecraftSessionService().joinServer(mc.getUser().getGameProfile(), accessToken, serverId);
+            *///?}
+            return true;
+        } catch (AuthenticationException e) {
+            System.err.println("[CraftProxy] Mojang join for server id " + serverId + " failed: " + e.getMessage());
+            return false;
+        }
     }
 
     /**
