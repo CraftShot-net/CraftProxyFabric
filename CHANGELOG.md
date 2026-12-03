@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+
+- See who you can message: players with CraftProxy get the CraftProxy logo next to their name in the tab list and above their head, players with the CraftShot mod or the LabyMod addon the CraftShot logo.
+- The social menu lists these players under "On this server", so you can message them or add them as a friend right away.
+- Your own badge is on by default. Hide it with "Show my CraftProxy badge", or hide everyone else's with "Show CraftProxy badges".
+- Safer login: CraftProxy now logs you in with a one-time code from its servers, so a Minecraft server you join can no longer reuse your login.
+
 ## 1.3.0
 
 - New settings screen: appear offline, Discord Rich Presence (and whether it shows the server address), message and world invite notifications, showing your own or other players' capes, and the menu buttons. Saved in `config/craftproxy.json`.
