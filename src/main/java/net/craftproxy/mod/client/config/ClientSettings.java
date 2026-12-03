@@ -30,6 +30,7 @@ public final class ClientSettings {
     public enum Toggle {
         // Privacy
         APPEAR_OFFLINE("appear_offline", false),
+        SHOW_MY_BADGE("show_my_badge", true),
         DISCORD_PRESENCE("discord_presence", true),
         DISCORD_SHOW_SERVER("discord_show_server", true),
         // Notifications
@@ -38,6 +39,7 @@ public final class ClientSettings {
         // Cosmetics
         SHOW_OWN_CAPE("show_own_cape", true),
         SHOW_OTHER_CAPES("show_other_capes", true),
+        SHOW_OTHER_BADGES("show_other_badges", true),
         // Interface
         MENU_BUTTONS("menu_buttons", true),
         COMPACT_MENU_BUTTONS("compact_menu_buttons", false);

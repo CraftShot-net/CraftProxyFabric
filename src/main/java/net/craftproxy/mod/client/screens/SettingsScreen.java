@@ -31,9 +31,9 @@ public class SettingsScreen extends UiScreen {
     private static final String TRANSLATION_PREFIX = "screen.craftproxy.settings.";
 
     private enum Category {
-        PRIVACY("privacy", Icon.LOCK, Toggle.APPEAR_OFFLINE, Toggle.DISCORD_PRESENCE, Toggle.DISCORD_SHOW_SERVER),
+        PRIVACY("privacy", Icon.LOCK, Toggle.APPEAR_OFFLINE, Toggle.SHOW_MY_BADGE, Toggle.DISCORD_PRESENCE, Toggle.DISCORD_SHOW_SERVER),
         NOTIFICATIONS("notifications", Icon.BELL, Toggle.MESSAGE_TOASTS, Toggle.WORLD_INVITE_TOASTS),
-        COSMETICS("cosmetics", Icon.CAPE, Toggle.SHOW_OWN_CAPE, Toggle.SHOW_OTHER_CAPES),
+        COSMETICS("cosmetics", Icon.CAPE, Toggle.SHOW_OWN_CAPE, Toggle.SHOW_OTHER_CAPES, Toggle.SHOW_OTHER_BADGES),
         INTERFACE("interface", Icon.GRID, Toggle.MENU_BUTTONS, Toggle.COMPACT_MENU_BUTTONS);
 
         final String key;
@@ -247,6 +247,7 @@ public class SettingsScreen extends UiScreen {
     /** Settings that only matter while another one is on. */
     private static boolean isAvailable(Toggle toggle) {
         if (toggle == Toggle.DISCORD_SHOW_SERVER) return ClientSettings.get(Toggle.DISCORD_PRESENCE);
+        if (toggle == Toggle.SHOW_MY_BADGE) return !ClientSettings.get(Toggle.APPEAR_OFFLINE);
         if (toggle == Toggle.COMPACT_MENU_BUTTONS) return ClientSettings.get(Toggle.MENU_BUTTONS);
         return true;
     }

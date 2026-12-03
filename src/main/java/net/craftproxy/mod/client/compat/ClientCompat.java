@@ -112,6 +112,23 @@ public final class ClientCompat {
         *///?}
     }
 
+    /** Style drawn with the font {@code font} (a {@code assets/<ns>/font/<path>.json}). */
+    public static Style withFont(Style style, Identifier font) {
+        //? if >=1.21.9 {
+        return style.withFont(new net.minecraft.network.chat.FontDescription.Resource(font));
+        //?} else {
+        /*return style.withFont(font);
+        *///?}
+    }
+
+    public static java.util.UUID profileId(com.mojang.authlib.GameProfile profile) {
+        //? if >=1.21.9 {
+        return profile.id();
+        //?} else {
+        /*return profile.getId();
+        *///?}
+    }
+
     public static String gameVersionName() {
         //? if >=1.21.6 {
         return net.minecraft.SharedConstants.getCurrentVersion().name();

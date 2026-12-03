@@ -17,6 +17,7 @@ import net.craftproxy.mod.client.images.ImageCodec;
 import net.craftproxy.mod.client.managers.FriendManager;
 import net.craftproxy.mod.client.managers.FriendManager.UserDto;
 import net.craftproxy.mod.client.managers.FriendManager.WorldInviteDto;
+import net.craftproxy.mod.client.managers.ModBadgeManager;
 import net.craftproxy.mod.client.social.WorldInvites;
 import net.craftproxy.mod.client.ui.Anim;
 import net.craftproxy.mod.client.ui.ContextMenu;
@@ -124,6 +125,8 @@ public class SocialScreen extends UiScreen {
 
     // --- State ---
     private int selectedFriendId = -1;
+    /** CraftProxy players on this server shown in the "here" section, by CraftShot user id. */
+    private final Map<Integer, ModBadgeManager.BadgeUser> hereById = new HashMap<>();
     // The search field doubles as "add friend" input after the add button focused it.
     private boolean addHintMode;
     private boolean scrollChatToBottom = true;
@@ -405,6 +408,9 @@ public class SocialScreen extends UiScreen {
         for (UserDto friend : friends) {
             if (friend.id() == selectedFriendId) return friend;
         }
+        // Not a friend yet: a CraftProxy player from this server who accepts messages.
+        ModBadgeManager.BadgeUser here = hereById.get(selectedFriendId);
+        if (here != null) return new UserDto(here.id(), here.name(), here.uuid().toString());
         return null;
     }
 
@@ -848,14 +854,14 @@ public class SocialScreen extends UiScreen {
 
     // --- Sidebar ---
 
-    private enum RowKind {SECTION, INVITE, REQUEST, FRIEND, EMPTY, ADD}
+    private enum RowKind {SECTION, INVITE, REQUEST, FRIEND, HERE, EMPTY, ADD}
 
     private record Row(RowKind kind, String key, String label, int count, int accent, UserDto user, WorldInviteDto invite) {
         int height() {
             return switch (kind) {
                 case SECTION -> SECTION_H;
                 case INVITE -> INVITE_H;
-                case REQUEST, FRIEND -> FRIEND_H;
+                case REQUEST, FRIEND, HERE -> FRIEND_H;
                 case EMPTY -> EMPTY_H;
                 case ADD -> ADD_H;
             };
@@ -904,6 +910,21 @@ public class SocialScreen extends UiScreen {
         section(rows, "requests", trs("section.requests"), pending.size(), Theme.WARNING, () -> {
             for (UserDto request : pending) rows.add(new Row(RowKind.REQUEST, null, null, 0, 0, request, null));
         });
+        // CraftProxy players on the same server (badge in the tab list) who are not friends yet.
+        Set<Integer> known = new HashSet<>();
+        for (UserDto friend : friends) known.add(friend.id());
+        for (UserDto request : requests) known.add(request.id());
+        hereById.clear();
+        List<UserDto> here = new ArrayList<>();
+        for (ModBadgeManager.BadgeUser user : ModBadgeManager.playersHere()) {
+            if (user.isFriend() || known.contains(user.id()) || !matches(user.name(), q)) continue;
+            hereById.put(user.id(), user);
+            here.add(new UserDto(user.id(), user.name(), user.uuid().toString()));
+        }
+        section(rows, "here", trs("section.here"), here.size(), 0, () -> {
+            for (UserDto user : here) rows.add(new Row(RowKind.HERE, null, null, 0, 0, user, null));
+        });
+
         section(rows, "online", trs("section.online"), online.size(), 0, () -> {
             for (UserDto friend : online) rows.add(new Row(RowKind.FRIEND, null, null, 0, 0, friend, null));
         });
@@ -966,6 +987,7 @@ public class SocialScreen extends UiScreen {
                     case INVITE -> drawInviteRow(g, row.invite(), rx, ry, rw, hovered, inList, mx, my);
                     case REQUEST -> drawRequestRow(g, row.user(), rx, ry, rw, hovered, inList, mx, my);
                     case FRIEND -> drawFriendRow(g, row.user(), rx, ry, rw, hovered);
+                    case HERE -> drawHereRow(g, row.user(), rx, ry, rw, hovered, inList, mx, my);
                     case EMPTY -> drawEmptyRow(g, row.label(), rx, ry, rw);
                     case ADD -> drawAddRow(g, row.label(), rx, ry, rw, inList, mx, my);
                 }
@@ -1051,6 +1073,42 @@ public class SocialScreen extends UiScreen {
                 inList, mx, my, () -> answerRequest(request, true));
         miniButton(g, "decline:" + request.id(), buttonsX + 18, y + 6, Icon.CLOSE, Theme.DANGER, trs("request.decline"),
                 inList, mx, my, () -> answerRequest(request, false));
+    }
+
+    /** A CraftProxy player on the same server: add as friend, or message them if they allow it. */
+    private void drawHereRow(Gfx g, UserDto user, int x, int y, int w, boolean hovered, boolean inList, int mx, int my) {
+        ModBadgeManager.BadgeUser badge = hereById.get(user.id());
+        boolean selected = user.id() == selectedFriendId;
+        float t = hover.update("here:" + user.id(), hovered);
+        int bg = selected ? Theme.SURFACE_ACTIVE : Theme.mix(Theme.SIDEBAR, Theme.SURFACE_HOVER, t);
+        if (selected || t > 0.01F) UiRender.roundRect(g, x, y + 1, w, FRIEND_H - 2, 4, bg);
+
+        Identifier skin = SkinManager.getSkin(user.name(), user.minecraft_uuid()).get().texture();
+        UiRender.head(g, skin, x + 6, y + 4, 18, bg);
+
+        boolean requested = badge != null && badge.isRequested();
+        boolean canDm = badge != null && badge.can_dm();
+        int buttons = (requested ? 0 : 1) + (canDm ? 1 : 0);
+        int buttonsX = x + w - 18 * buttons;
+        int textW = buttonsX - (x + 30) - 4;
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, user.name(), textW), x + 30, y + 4, Theme.TEXT);
+        String sub = trs(requested ? "here.requested" : "here.subtitle");
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, sub, textW), x + 30, y + 14, Theme.TEXT_MUTED);
+
+        if (canDm) hits.add(x, y, w, FRIEND_H, () -> selectFriend(user));
+        int bx = buttonsX;
+        if (canDm) {
+            miniButton(g, "here-dm:" + user.id(), bx, y + 6, Icon.CHAT, Theme.ACCENT, trs("menu.message"),
+                    inList, mx, my, () -> selectFriend(user));
+            bx += 18;
+        }
+        if (!requested) {
+            miniButton(g, "here-add:" + user.id(), bx, y + 6, Icon.USER_ADD, Theme.SUCCESS, trs("here.add"),
+                    inList, mx, my, () -> {
+                        sendFriendRequest(user.name());
+                        if (badge != null) ModBadgeManager.markRequested(badge.uuid());
+                    });
+        }
     }
 
     private void drawInviteRow(Gfx g, WorldInviteDto invite, int x, int y, int w, boolean hovered, boolean inList, int mx, int my) {

@@ -14,6 +14,7 @@ import net.craftproxy.mod.client.gui.ChatToast;
 import net.craftproxy.mod.client.gui.IconButton;
 import net.craftproxy.mod.client.gui.LabeledButton;
 import net.craftproxy.mod.client.managers.FriendManager;
+import net.craftproxy.mod.client.managers.ModBadgeManager;
 import net.craftproxy.mod.client.managers.TunnelManager;
 import net.craftproxy.mod.client.managers.WardrobeManager;
 import net.craftproxy.mod.client.rpc.DiscordRPCManager;
@@ -256,7 +257,10 @@ public class MCTunnelClient implements ClientModInitializer {
             DiscordRPCManager.shutdown();
         });
 
-        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> DiscordRPCManager.updateDiscordPresence(mc));
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            DiscordRPCManager.updateDiscordPresence(mc);
+            ModBadgeManager.clear();
+        });
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             if (tunnelClient.isConnected()) { tunnelClient.disconnect();
@@ -350,15 +354,18 @@ public class MCTunnelClient implements ClientModInitializer {
     private static void onSettingChanged(Toggle toggle) {
         Minecraft mc = Minecraft.getInstance();
         switch (toggle) {
-            case APPEAR_OFFLINE -> {
-                if (apiToken != null && FriendManager.isInitialized()) {
-                    FriendManager.getInstance().reportCurrentPresence();
-                }
-            }
+            case APPEAR_OFFLINE, SHOW_MY_BADGE -> reportPresenceIfConnected();
+            case SHOW_OTHER_BADGES -> ModBadgeManager.clear();
             case DISCORD_PRESENCE -> DiscordRPCManager.setEnabled(ClientSettings.get(Toggle.DISCORD_PRESENCE));
             case DISCORD_SHOW_SERVER -> DiscordRPCManager.updateDiscordPresence(mc);
             default -> {
             }
+        }
+    }
+
+    private static void reportPresenceIfConnected() {
+        if (apiToken != null && FriendManager.isInitialized()) {
+            FriendManager.getInstance().reportCurrentPresence();
         }
     }
 
