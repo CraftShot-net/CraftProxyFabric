@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1
+
+- Fixed login and tunnels failing with "Auth failed" when Minecraft is started through a launcher sandbox, such as the Modrinth app's sandbox.
+
 ## 1.4.0
 
 - See who you can message: players with CraftProxy get the CraftProxy logo next to their name in the tab list and above their head, players with the CraftShot mod or the LabyMod addon the CraftShot logo.
