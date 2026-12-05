@@ -222,6 +222,7 @@ public class MCTunnelClient implements ClientModInitializer {
                     authenticate(mc);
                 } else {
                     System.out.println("[CraftProxy] Account cleared/offline. Waiting for valid login...");
+                    loginGeneration.incrementAndGet(); // stop retries for the previous account
                     FriendManager.shutdownAndSetOffline();
                     WardrobeManager.shutdown();
                 }
@@ -251,6 +252,7 @@ public class MCTunnelClient implements ClientModInitializer {
         })));
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            clientStopping = true;
             if (tunnelClient.isConnected()) tunnelClient.disconnect();
             FriendManager.shutdownAndSetOffline();
             WardrobeManager.shutdown();
@@ -566,61 +568,113 @@ public class MCTunnelClient implements ClientModInitializer {
         return MojangSession.legacyServerId();
     }
 
+    /** Seconds to wait before the next login attempt; the last one repeats. */
+    private static final int[] LOGIN_RETRY_DELAYS = {5, 15, 30, 60};
+
+    /** Counts login runs; a newer run (account switch, re-login) makes pending retries of older ones stop. */
+    private static final java.util.concurrent.atomic.AtomicInteger loginGeneration = new java.util.concurrent.atomic.AtomicInteger();
+
+    private static volatile boolean clientStopping = false;
+
+    private static final java.util.concurrent.ScheduledExecutorService LOGIN_RETRY =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "CraftProxy-LoginRetry");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /**
+     * Logs in at the CraftProxy backend. A failed login (Mojang join, backend or network) is tried
+     * again with a growing pause until it works, so one hiccup does not leave the player logged out
+     * (no friends, chat or cosmetics) for the whole session.
+     */
     public static void authenticate(Minecraft mc) {
-        new Thread(() -> {
-            try {
-                String username = mc.getUser().getName();
-                HttpUtils api = new HttpUtils(Endpoints.craftProxyBackend());
-                String serverId = requestLoginChallenge(api);
+        int generation = loginGeneration.incrementAndGet();
+        new Thread(() -> attemptLogin(mc, generation, 0), "CraftProxy-Login").start();
+    }
 
-                if (!MojangSession.join(serverId)) {
-                    System.err.println("[CraftProxy] Mojang join failed");
-                    return;
-                }
+    private static void attemptLogin(Minecraft mc, int generation, int attempt) {
+        if (generation != loginGeneration.get() || clientStopping) return;
+        try {
+            String username = mc.getUser().getName();
+            HttpUtils api = new HttpUtils(Endpoints.craftProxyBackend());
+            String serverId = requestLoginChallenge(api);
 
-                Map<String, String> body = new HashMap<>();
-                body.put("username", username);
-                body.put("server_id", serverId);
+            if (!MojangSession.join(serverId)) {
+                System.err.println("[CraftProxy] Mojang join failed");
+                onLoginFailed(mc, generation, attempt);
+                return;
+            }
 
-                HttpUtils.Response res = api.post("/auth/minecraft", body);
+            Map<String, String> body = new HashMap<>();
+            body.put("username", username);
+            body.put("server_id", serverId);
 
-                if (res.isSuccessful()) {
-                    AuthResponseDto authData = res.as(AuthResponseDto.class);
-                    apiToken = authData.token;
-                    craftshotToken = authData.craftshot_token;
-                    craftshotUserId = authData.craftshot_user_id;
+            HttpUtils.Response res = api.post("/auth/minecraft", body);
 
-                    FriendManager.init(
-                            Endpoints.craftProxyBackend(), apiToken,
-                            Endpoints.craftShot(), craftshotToken);
-                    WardrobeManager.init(Endpoints.craftProxyBackend(), apiToken);
-                    WardrobeManager.getInstance().fetchMyCosmetics();
+            if (res.isSuccessful()) {
+                AuthResponseDto authData = res.as(AuthResponseDto.class);
+                apiToken = authData.token;
+                craftshotToken = authData.craftshot_token;
+                craftshotUserId = authData.craftshot_user_id;
 
-                    if (craftshotToken != null && craftshotUserId != null && craftshotUserId > 0) {
-                        ChatServices.set(new CraftShotChatService(
-                                Endpoints.craftShot(), craftshotToken, craftshotUserId, authData.craftshot_reverb));
-                        ChatNotifications.register();
-                    } else {
-                        ChatServices.reset();
-                    }
+                FriendManager.init(
+                        Endpoints.craftProxyBackend(), apiToken,
+                        Endpoints.craftShot(), craftshotToken);
+                WardrobeManager.init(Endpoints.craftProxyBackend(), apiToken);
+                WardrobeManager.getInstance().fetchMyCosmetics();
 
-                    System.out.println("[CraftProxy] Successfully authenticated as " + authData.user.name);
-
-                    FriendManager.getInstance().setIngameOnline();
+                if (craftshotToken != null && craftshotUserId != null && craftshotUserId > 0) {
+                    ChatServices.set(new CraftShotChatService(
+                            Endpoints.craftShot(), craftshotToken, craftshotUserId, authData.craftshot_reverb));
+                    ChatNotifications.register();
                 } else {
-                    apiToken = null;
-                    System.err.println("[CraftProxy] Auth failed! Status: " + res.status());
-                    System.err.println("[CraftProxy] Backend Error: " + res.body());
-                    FriendManager.shutdown();
-                    WardrobeManager.shutdown();
+                    ChatServices.reset();
                 }
-            } catch (Exception e) {
+
+                System.out.println("[CraftProxy] Successfully authenticated as " + authData.user.name);
+
+                FriendManager.getInstance().setIngameOnline();
+                onLoginSucceeded(mc, attempt);
+            } else {
                 apiToken = null;
+                System.err.println("[CraftProxy] Auth failed! Status: " + res.status());
+                String error = res.body() == null ? "" : res.body();
+                System.err.println("[CraftProxy] Backend Error: " + (error.length() > 300 ? error.substring(0, 300) + "..." : error));
                 FriendManager.shutdown();
                 WardrobeManager.shutdown();
-                e.printStackTrace();
+                onLoginFailed(mc, generation, attempt);
             }
-        }).start();
+        } catch (Exception e) {
+            apiToken = null;
+            FriendManager.shutdown();
+            WardrobeManager.shutdown();
+            e.printStackTrace();
+            onLoginFailed(mc, generation, attempt);
+        }
+    }
+
+    private static void onLoginFailed(Minecraft mc, int generation, int attempt) {
+        if (generation != loginGeneration.get() || clientStopping) return;
+        int delay = LOGIN_RETRY_DELAYS[Math.min(attempt, LOGIN_RETRY_DELAYS.length - 1)];
+        System.err.println("[CraftProxy] Login failed, trying again in " + delay + "s (attempt " + (attempt + 1) + ")");
+        if (attempt == 0) {
+            mc.execute(() -> {
+                if (mc.player != null) {
+                    ClientCompat.chat(tr("login_failed_retrying").withStyle(ChatFormatting.RED));
+                }
+            });
+        }
+        LOGIN_RETRY.schedule(() -> attemptLogin(mc, generation, attempt + 1), delay, TimeUnit.SECONDS);
+    }
+
+    private static void onLoginSucceeded(Minecraft mc, int attempt) {
+        if (attempt == 0) return;
+        mc.execute(() -> {
+            if (mc.player != null) {
+                ClientCompat.chat(tr("login_recovered").withStyle(ChatFormatting.GREEN));
+            }
+        });
     }
 
     public static MutableComponent tr(String key, Object... args) {

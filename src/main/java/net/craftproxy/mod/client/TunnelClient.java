@@ -50,6 +50,9 @@ public class TunnelClient {
     private final List<Consumer<String>> pendingReady = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** How long to wait for the challenge; tunnel servers before the update send none. */
     private static final long CHALLENGE_WAIT_SECONDS = 3;
+    /** Failed logins (Mojang join or server check) in a row before the tunnel gives up. */
+    private static final int MAX_LOGIN_FAILURES = 3;
+    private volatile int loginFailures = 0;
     private static final String prefix = "§7(§6CraftProxy§7) ";
 
     public void connect(Consumer<String> onReady) {
@@ -60,6 +63,7 @@ public class TunnelClient {
         }
         this.onReadyCallback = onReady;
         this.intentionalDisconnect = false;
+        this.loginFailures = 0;
         NioEventLoopGroup newGroup = new NioEventLoopGroup(2);
         this.group = newGroup;
         doConnect(newGroup);
@@ -98,9 +102,13 @@ public class TunnelClient {
                             serverId = MojangSession.legacyServerId();
                         }
 
-                        MojangSession.join(serverId);
+                        if (!MojangSession.join(serverId)) {
+                            // The server would reject this login; a new connection brings a new challenge.
+                            onLoginFailed(owner, f.channel(), "Mojang join failed");
+                            return;
+                        }
 
-                        controlChannel.writeAndFlush("LOGIN " + username + " " + serverId + "\n");
+                        f.channel().writeAndFlush("LOGIN " + username + " " + serverId + "\n");
                     } catch (Exception e) {
                         e.printStackTrace();
                     }
@@ -111,6 +119,33 @@ public class TunnelClient {
                 scheduleReconnect(owner);
             }
         });
+    }
+
+    /**
+     * A login that failed (our Mojang join, or the server's check of it) is tried again on a new
+     * connection a few times, since such failures are mostly short hiccups. After that the tunnel stops
+     * and tells the player.
+     */
+    private void onLoginFailed(NioEventLoopGroup owner, Channel channel, String reason) {
+        if (owner != group || intentionalDisconnect) {
+            channel.close();
+            return;
+        }
+        int failures = ++loginFailures;
+        System.err.println("[CraftProxy] Tunnel login failed (" + reason + "), attempt " + failures + " of " + MAX_LOGIN_FAILURES);
+        if (failures >= MAX_LOGIN_FAILURES) {
+            intentionalDisconnect = true;
+            connected = false;
+            failPending();
+            Minecraft mc = Minecraft.getInstance();
+            mc.execute(() -> {
+                if (mc.player != null) {
+                    ClientCompat.chat(Component.literal(prefix + "§c" + tr("login_failed").getString()));
+                }
+            });
+        }
+        // Not intentional yet: channelInactive schedules the reconnect.
+        channel.close();
     }
 
     /** Reconnects only the tunnel that is still current; a replaced or stopped one stays down. */
@@ -218,6 +253,7 @@ public class TunnelClient {
 
             } else if (msg.startsWith("OK ")) {
                 assignedHostname = msg.substring(3);
+                loginFailures = 0;
                 if (onReadyCallback != null) onReadyCallback.accept(assignedHostname);
                 completePending(assignedHostname);
 
@@ -247,6 +283,9 @@ public class TunnelClient {
                 });
             } else if (msg.equals("PING")) {
                 ctx.writeAndFlush("PONG\n");
+            } else if (msg.equals("ERROR Auth failed") || msg.equals("ERROR Invalid server id")) {
+                onLoginFailed(owner, ctx.channel(), msg.substring(6));
+
             } else if (msg.startsWith("ERROR ")) {
                 intentionalDisconnect = true;
                 connected = false;
