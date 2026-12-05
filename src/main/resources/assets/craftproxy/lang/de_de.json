@@ -66,6 +66,8 @@
   "screen.craftproxy.social.chat.sending": "Wird gesendet…",
   "screen.craftproxy.social.chat.failed": "Nicht zugestellt",
   "screen.craftproxy.social.chat.copy": "Text kopieren",
+  "screen.craftproxy.social.chat.link.open": "Link öffnen",
+  "screen.craftproxy.social.chat.link.copy": "Link kopieren",
   "screen.craftproxy.social.chat.edited": "(bearbeitet)",
   "screen.craftproxy.social.chat.deleted": "Nachricht gelöscht",
   "screen.craftproxy.social.chat.edit": "Bearbeiten",

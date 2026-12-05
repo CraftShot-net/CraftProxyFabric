@@ -8,6 +8,7 @@ import net.craftproxy.mod.client.chat.ChatMessage;
 import net.craftproxy.mod.client.chat.ChatSendException;
 import net.craftproxy.mod.client.chat.ChatService;
 import net.craftproxy.mod.client.chat.ChatServices;
+import net.craftproxy.mod.client.chat.LinkPreviews;
 import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.FileDialogs;
 import net.craftproxy.mod.client.compat.Gfx;
@@ -33,6 +34,7 @@ import net.craftproxy.mod.client.ui.UiScreen;
 import net.craftproxy.mod.client.ui.UiTextField;
 import net.craftproxy.mod.client.utils.SkinManager;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
@@ -101,6 +103,9 @@ public class SocialScreen extends UiScreen {
     private static final int ATTACH_TILE = 32;
     /** Bar above the composer while a message is selected or edited. */
     private static final int MESSAGE_BAR_H = 18;
+    /** Link preview card under a message text. */
+    private static final int CARD_MAX_W = 220;
+    private static final int CARD_THUMB = 36;
     /** Largest single image preview in a message; several images become square tiles. */
     private static final int THUMB_MAX_W = 150;
     private static final int THUMB_MAX_H = 110;
@@ -1565,7 +1570,12 @@ public class SocialScreen extends UiScreen {
      * starting at {@code textTop}; image-only messages have no bubble background.
      */
     private record ChatItem(int y, int h, String day, ChatMessage message, List<FormattedCharSequence> lines,
-                            int bubbleW, int bubbleH, int textTop, ImageBox images, boolean showMeta) {
+                            int bubbleW, int bubbleH, int textTop, ImageBox images, boolean showMeta,
+                            LinkPreviews.Preview preview, int cardTop, int cardW, int cardH) {
+    }
+
+    /** Wrapped title and description of a link preview card. */
+    private record CardText(List<FormattedCharSequence> title, List<FormattedCharSequence> description) {
     }
 
     /** Size of the image block of a message: one fitted preview or a grid of square tiles. */
@@ -1615,7 +1625,7 @@ public class SocialScreen extends UiScreen {
                 String label = day.equals(today) ? trs("chat.today")
                         : day.equals(today.minusDays(1)) ? trs("chat.yesterday")
                         : day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM));
-                items.add(new ChatItem(y, 14, label, null, null, 0, 0, 0, null, false));
+                items.add(new ChatItem(y, 14, label, null, null, 0, 0, 0, null, false, null, 0, 0, 0));
                 y += 18;
                 previous = null;
                 previousDay = day;
@@ -1625,9 +1635,10 @@ public class SocialScreen extends UiScreen {
             if (previous != null) y += grouped ? 2 : 6;
 
             boolean hasText = !message.text().isBlank() || message.deleted();
+            List<LinkPreviews.Link> links = message.deleted() ? List.of() : LinkPreviews.find(message.text());
             Component body = message.deleted()
                     ? Component.literal(trs("chat.deleted")).withStyle(st -> st.withItalic(true))
-                    : Component.literal(message.text());
+                    : linkified(message.text(), links, message.outgoing());
             List<FormattedCharSequence> lines = hasText ? this.font.split(body, maxBubble - 12) : List.of();
             int textW = 0;
             for (FormattedCharSequence line : lines) textW = Math.max(textW, this.font.width(line));
@@ -1649,10 +1660,21 @@ public class SocialScreen extends UiScreen {
             boolean lastOfGroup = next == null || next.outgoing() != message.outgoing()
                     || next.timestamp() - message.timestamp() >= GROUP_WINDOW_MS
                     || !dateOf(next.timestamp()).equals(day);
+            // The first link gets a preview card under the text, once CraftShot has loaded it.
+            LinkPreviews.Preview preview = links.isEmpty() ? null : LinkPreviews.peek(links.get(0).url());
+            int cardTop = 0, cardW = 0, cardH = 0;
+            if (preview != null) {
+                cardW = Math.min(maxBubble - 6, CARD_MAX_W);
+                cardH = cardHeight(preview, cardW);
+                cardTop = bubbleH - 3;
+                bubbleW = Math.max(bubbleW, cardW + 6);
+                bubbleH = cardTop + cardH + 3;
+            }
             // "(edited)" sits in the meta line, so edited messages always get one.
             boolean showMeta = lastOfGroup || message.edited();
             int h = bubbleH + (showMeta ? 11 : 0);
-            items.add(new ChatItem(y, h, null, message, lines, bubbleW, bubbleH, textTop, images, showMeta));
+            items.add(new ChatItem(y, h, null, message, lines, bubbleW, bubbleH, textTop, images, showMeta,
+                    preview, cardTop, cardW, cardH));
             y += h;
             previous = message;
         }
@@ -1684,8 +1706,14 @@ public class SocialScreen extends UiScreen {
         else if (hasText) UiRender.roundRect(g, bx, y, item.bubbleW(), bubbleH, 5, bg);
         if (!deleted) {
             // Registered before the images, so clicks on an image still open the viewer.
-            hits.add(bx, y, item.bubbleW(), bubbleH, (cx, cy) -> toggleSelection(message), (cx, cy) -> {
+            hits.add(bx, y, item.bubbleW(), bubbleH, (cx, cy) -> {
+                String link = linkAt(item, bx, y, cx, cy);
+                if (link != null) openLink(link);
+                else toggleSelection(message);
+            }, (cx, cy) -> {
                 ContextMenu menu = new ContextMenu();
+                String link = linkAt(item, bx, y, cx, cy);
+                if (link != null) addLinkActions(menu, link, true);
                 addMessageActions(menu, message, true);
                 openContextMenu(menu, cx, cy);
             });
@@ -1709,7 +1737,124 @@ public class SocialScreen extends UiScreen {
             if (out) UiRender.textRight(g, this.font, meta, right - 2, y + bubbleH + 2, color);
             else UiRender.text(g, this.font, meta, bx + 2, y + bubbleH + 2, color);
         }
+        if (hovered) {
+            String link = linkAt(item, bx, y, mx, my);
+            if (link != null) showTooltip(link);
+        }
+        if (item.preview() != null) {
+            drawLinkCard(g, item.preview(), bx + 3, y + item.cardTop(), item.cardW(), item.cardH(), out, bg, inChat, mx, my);
+        }
         if (selected) UiRender.roundBorder(g, bx - 1, y - 1, item.bubbleW() + 2, bubbleH + 2, 6, Theme.ACCENT);
+    }
+
+    // --- Links ---
+
+    /** The text with every link underlined and tinted; the url rides along as the style's insertion. */
+    private static Component linkified(String text, List<LinkPreviews.Link> links, boolean outgoing) {
+        if (links.isEmpty()) return Component.literal(text);
+        int color = (outgoing ? 0xFFDCE4FF : Theme.ACCENT_HOVER) & 0xFFFFFF;
+        MutableComponent root = Component.empty();
+        int pos = 0;
+        for (LinkPreviews.Link link : links) {
+            if (link.start() > pos) root.append(Component.literal(text.substring(pos, link.start())));
+            root.append(Component.literal(text.substring(link.start(), link.end()))
+                    .withStyle(st -> st.withUnderlined(true).withColor(color).withInsertion(link.url())));
+            pos = link.end();
+        }
+        if (pos < text.length()) root.append(Component.literal(text.substring(pos)));
+        return root;
+    }
+
+    /** Url of the link under ({@code mx}, {@code my}) in the text of a bubble drawn at ({@code bx}, {@code y}). */
+    private String linkAt(ChatItem item, int bx, int y, int mx, int my) {
+        if (item.lines() == null || item.message().deleted()) return null;
+        int top = y + item.textTop() + 4;
+        if (my < top) return null;
+        int index = (my - top) / 10;
+        int dx = mx - (bx + 6);
+        if (index >= item.lines().size() || dx < 0) return null;
+        return insertionAtWidth(item.lines().get(index), dx);
+    }
+
+    /** Insertion of the character under {@code dx} pixels into the line (StringSplitter's helper is gone in newer versions). */
+    private String insertionAtWidth(FormattedCharSequence line, int dx) {
+        String[] found = new String[1];
+        float[] x = {0};
+        line.accept((index, style, codePoint) -> {
+            x[0] += this.font.width(FormattedText.of(new String(Character.toChars(codePoint)), style));
+            if (x[0] > dx) {
+                found[0] = style.getInsertion();
+                return false;
+            }
+            return true;
+        });
+        return found[0];
+    }
+
+    private void openLink(String url) {
+        UiButton.playClick();
+        ClientCompat.openLink(this, url);
+    }
+
+    private void addLinkActions(ContextMenu menu, String url, boolean more) {
+        menu.add(trs("chat.link.open"), Icon.WORLD, () -> ClientCompat.openLink(this, url))
+                .add(trs("chat.link.copy"), Icon.COPY, () -> copyToClipboard(url));
+        if (more) menu.separator();
+    }
+
+    private CardText cardText(LinkPreviews.Preview preview, int textW) {
+        List<FormattedCharSequence> title = this.font.split(
+                Component.literal(preview.title()).withStyle(st -> st.withBold(true)), textW);
+        List<FormattedCharSequence> description = preview.description() == null ? List.of()
+                : this.font.split(Component.literal(preview.description()), textW);
+        return new CardText(title.subList(0, Math.min(2, title.size())),
+                description.subList(0, Math.min(2, description.size())));
+    }
+
+    private int cardTextWidth(LinkPreviews.Preview preview, int cardW) {
+        return cardW - 10 - (preview.image() != null ? CARD_THUMB + 5 : 0);
+    }
+
+    private int cardHeight(LinkPreviews.Preview preview, int cardW) {
+        CardText text = cardText(preview, cardTextWidth(preview, cardW));
+        int h = 5 + 10 + text.title().size() * 10 + text.description().size() * 10 + 4;
+        return preview.image() != null ? Math.max(h, CARD_THUMB + 10) : h;
+    }
+
+    /** Site name, bold title, short description and the preview image; a click opens the link. */
+    private void drawLinkCard(Gfx g, LinkPreviews.Preview preview, int x, int y, int w, int h, boolean out, int bubbleBg,
+                              boolean inChat, int mx, int my) {
+        boolean hovered = inChat && UiRender.inside(mx, my, x, y, w, h);
+        int bg = Theme.mix(bubbleBg, out ? 0xFF000000 : 0xFFFFFFFF, hovered ? 0.16F : 0.08F);
+        UiRender.roundRect(g, x, y, w, h, 3, bg);
+        UiRender.fill(g, x, y + 2, x + 2, y + h - 2, out ? 0xFFDCE4FF : Theme.ACCENT);
+
+        int textW = cardTextWidth(preview, w);
+        int tx = x + 6;
+        int ty = y + 5;
+        int muted = out ? 0xFFC9D3FF : Theme.TEXT_MUTED;
+        String domain = preview.domain() != null ? preview.domain() : preview.url();
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, domain, textW), tx, ty, muted);
+        ty += 10;
+        CardText text = cardText(preview, textW);
+        for (FormattedCharSequence line : text.title()) {
+            UiRender.text(g, this.font, line, tx, ty, out ? Theme.TEXT_ON_ACCENT : Theme.TEXT);
+            ty += 10;
+        }
+        for (FormattedCharSequence line : text.description()) {
+            UiRender.text(g, this.font, line, tx, ty, out ? 0xFFE3E8FF : Theme.TEXT_SECONDARY);
+            ty += 10;
+        }
+        if (preview.image() != null) {
+            int ix = x + w - 5 - CARD_THUMB;
+            drawImageTile(g, ChatImages.remote(preview.image(), CARD_THUMB * guiScale()), ix, y + 5, CARD_THUMB, CARD_THUMB, bg, false);
+        }
+        if (hovered) showTooltip(preview.url());
+        hits.add(x, y, w, h, (cx, cy) -> openLink(preview.url()), (cx, cy) -> {
+            ContextMenu menu = new ContextMenu();
+            addLinkActions(menu, preview.url(), false);
+            openContextMenu(menu, cx, cy);
+        });
     }
 
     private void drawMessageImages(Gfx g, ChatMessage message, ImageBox box, int x, int y, int bg,
