@@ -24,6 +24,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 /**
  * Direct messages backed by the CraftShot API ({@code /api/v2/messages/*}).
@@ -184,6 +185,79 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         });
     }
 
+    @Override
+    public boolean supportsEditing() {
+        return true;
+    }
+
+    @Override
+    public CompletableFuture<ChatMessage> edit(ChatMessage message, String text) {
+        String content = text == null ? "" : text.strip();
+        if (content.length() > MAX_LENGTH) {
+            content = content.substring(0, MAX_LENGTH);
+        }
+        if (!message.outgoing() || message.deleted() || parseId(message.id()) < 0
+                || (content.isEmpty() && !message.hasImages())) {
+            return CompletableFuture.failedFuture(new ChatSendException(ChatSendException.Reason.FAILED, "Message cannot be edited"));
+        }
+        final String newText = content;
+        int friendId = message.friendId();
+        return CompletableFuture.supplyAsync(() -> {
+            Conversation conversation = conversations.get(friendId);
+            if (conversation == null) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, "Unknown conversation");
+            }
+            HttpUtils.Response raw;
+            try {
+                raw = api.patch(messagePath(conversation, message), Map.of("content", newText));
+            } catch (HttpUtils.HttpUtilsException e) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, e.getMessage());
+            }
+            if (!raw.isSuccessful()) {
+                throw new ChatSendException(failureReason(raw), "Message could not be edited (" + raw.status() + ")");
+            }
+            SendResponse response = raw.as(SendResponse.class);
+            ChatMessage stored = response != null && response.message() != null
+                    ? toChatMessage(response.message(), friendId)
+                    : message.withText(newText, System.currentTimeMillis());
+            if (updateMessage(conversation, message.id(), existing -> stored)) {
+                notifyListeners(friendId);
+            }
+            return stored;
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> delete(ChatMessage message) {
+        if (!message.outgoing() || message.deleted() || parseId(message.id()) < 0) {
+            return CompletableFuture.failedFuture(new ChatSendException(ChatSendException.Reason.FAILED, "Message cannot be deleted"));
+        }
+        int friendId = message.friendId();
+        return CompletableFuture.runAsync(() -> {
+            Conversation conversation = conversations.get(friendId);
+            if (conversation == null) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, "Unknown conversation");
+            }
+            HttpUtils.Response raw;
+            try {
+                raw = api.delete(messagePath(conversation, message));
+            } catch (HttpUtils.HttpUtilsException e) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, e.getMessage());
+            }
+            // 404: already gone (deleted elsewhere), the placeholder is right either way.
+            if (!raw.isSuccessful() && raw.status() != 404) {
+                throw new ChatSendException(failureReason(raw), "Message could not be deleted (" + raw.status() + ")");
+            }
+            if (updateMessage(conversation, message.id(), ChatMessage::asDeleted)) {
+                notifyListeners(friendId);
+            }
+        });
+    }
+
+    private static String messagePath(Conversation conversation, ChatMessage message) {
+        return "/api/v2/messages/" + conversation.conversationId + "/message/" + message.id();
+    }
+
     /** Maps an error response of the send endpoint to something the player can act on. */
     private static ChatSendException.Reason failureReason(HttpUtils.Response response) {
         String body = response.body() == null ? "" : response.body();
@@ -287,19 +361,91 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
 
     /** Called on the Reverb thread; the event is applied on the poller thread. */
     private void onReverbEvent(String event, JsonObject payload) {
-        if (!"message.sent".equals(event) || payload == null || !payload.has("message")) {
+        if (payload == null) {
             return;
         }
         try {
-            MessageDto message = GSON.fromJson(payload.get("message"), MessageDto.class);
-            if (message != null) {
-                poller.execute(() -> applyPushed(message, true));
+            switch (event) {
+                case "message.sent" -> {
+                    MessageDto message = payload.has("message") ? GSON.fromJson(payload.get("message"), MessageDto.class) : null;
+                    if (message != null) {
+                        poller.execute(() -> applyPushed(message, true));
+                    }
+                }
+                case "message.updated" -> {
+                    MessageDto message = payload.has("message") ? GSON.fromJson(payload.get("message"), MessageDto.class) : null;
+                    if (message != null) {
+                        poller.execute(() -> applyUpdate(message));
+                    }
+                }
+                case "message.deleted" -> {
+                    if (payload.has("conversation_id") && payload.has("message_id")) {
+                        int conversationId = payload.get("conversation_id").getAsInt();
+                        String messageId = payload.get("message_id").getAsString();
+                        poller.execute(() -> applyDelete(conversationId, messageId));
+                    }
+                }
+                default -> {
+                }
             }
         } catch (RejectedExecutionException ignored) {
             // Service closed.
         } catch (Exception e) {
             System.out.println("[CraftProxy] Invalid chat push: " + e.getMessage());
         }
+    }
+
+    /** An edited message (or changed reactions): only messages already in the cache change. */
+    private void applyUpdate(MessageDto message) {
+        int friendId = friendIdForConversation(message.conversation_id());
+        if (friendId < 0) {
+            return;
+        }
+        ChatMessage updated = toChatMessage(message, friendId);
+        if (updateMessage(conversations.get(friendId), updated.id(), existing -> updated)) {
+            notifyListeners(friendId);
+        }
+    }
+
+    private void applyDelete(int conversationId, String messageId) {
+        int friendId = friendIdForConversation(conversationId);
+        if (friendId < 0) {
+            return;
+        }
+        Conversation conversation = conversations.get(friendId);
+        boolean changed = updateMessage(conversation, messageId,
+                message -> message.deleted() ? message : message.asDeleted());
+        ChatMessage preview = conversation.preview;
+        if (preview != null && preview.id().equals(messageId) && !preview.deleted()) {
+            conversation.preview = preview.asDeleted();
+            changed = true;
+        }
+        if (changed) {
+            notifyListeners(friendId);
+        }
+    }
+
+    /** Replaces the cached message with {@code id}; returns true when it changed. */
+    private static boolean updateMessage(Conversation conversation, String id, UnaryOperator<ChatMessage> change) {
+        if (conversation == null) {
+            return false;
+        }
+        synchronized (conversation) {
+            List<ChatMessage> updated = new ArrayList<>(conversation.messages);
+            for (int i = 0; i < updated.size(); i++) {
+                ChatMessage existing = updated.get(i);
+                if (existing.id().equals(id)) {
+                    ChatMessage replacement = change.apply(existing);
+                    if (replacement.equals(existing)) {
+                        return false;
+                    }
+                    updated.set(i, replacement);
+                    conversation.replaceMessages(updated);
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void applyPushed(MessageDto message, boolean firstAttempt) {
@@ -321,7 +467,8 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         if (!appendIfNew(conversation, message, friendId)) {
             return;
         }
-        if (message.sender_id() != myUserId) {
+        // A message deleted before it was ever seen only shows up as a placeholder, without a toast.
+        if (message.sender_id() != myUserId && !Boolean.TRUE.equals(message.deleted())) {
             if (message.sender() != null && message.sender().username() != null) {
                 names.put(friendId, message.sender().username());
             }
@@ -388,7 +535,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
             try {
                 MessagesResponse response = api
                         .get("/api/v2/messages/conversations/" + conversation.conversationId
-                                + "/messages?before_id=" + NEWEST_PAGE)
+                                + "/messages?include_deleted=1&before_id=" + NEWEST_PAGE)
                         .as(MessagesResponse.class);
 
                 if (response != null && response.messages() != null) {
@@ -435,7 +582,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         try {
             MessagesResponse response = api
                     .get("/api/v2/messages/conversations/" + conversation.conversationId
-                            + "/messages?since_id=" + conversation.lastMessageId)
+                            + "/messages?include_deleted=1&since_id=" + conversation.lastMessageId)
                     .as(MessagesResponse.class);
             if (response == null) {
                 return;
@@ -446,16 +593,13 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 }
             }
             if (response.deleted_ids() != null && !response.deleted_ids().isEmpty()) {
-                Set<Integer> deleted = Set.copyOf(response.deleted_ids());
-                boolean removed;
-                synchronized (conversation) {
-                    List<ChatMessage> kept = new ArrayList<>(conversation.messages);
-                    removed = kept.removeIf(message -> deleted.contains((int) parseId(message.id())));
-                    if (removed) {
-                        conversation.replaceMessages(kept);
-                    }
+                // Deleted messages stay as placeholders, like they come from the history.
+                boolean changed = false;
+                for (Integer id : Set.copyOf(response.deleted_ids())) {
+                    changed |= updateMessage(conversation, String.valueOf(id),
+                            message -> message.deleted() ? message : message.asDeleted());
                 }
-                if (removed) {
+                if (changed) {
                     notifyListeners(friendId);
                 }
             }
@@ -560,7 +704,9 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 message.content() == null ? "" : message.content(),
                 parseTimestamp(message.created_at(), System.currentTimeMillis()),
                 ChatMessage.State.SENT,
-                imageUrls(message.attachments())
+                imageUrls(message.attachments()),
+                parseTimestamp(message.edited_at(), 0L),
+                Boolean.TRUE.equals(message.deleted())
         );
     }
 
@@ -655,8 +801,9 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private record SenderDto(int id, String username, String uuid) {
     }
 
+    /** {@code deleted} is only set on placeholders ({@code include_deleted=1}). */
     private record MessageDto(int id, int conversation_id, int sender_id, String content, JsonElement attachments,
-                              String created_at, SenderDto sender) {
+                              String created_at, String edited_at, Boolean deleted, SenderDto sender) {
     }
 
     private static final class Conversation {

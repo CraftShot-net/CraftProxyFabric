@@ -136,6 +136,11 @@ public final class HttpUtils {
         return send(request(path).header("Content-Type", "application/json").PUT(BodyPublishers.ofString(GSON.toJson(body))));
     }
 
+    public Response patch(String path, Object body) {
+        return send(request(path).header("Content-Type", "application/json")
+                .method("PATCH", BodyPublishers.ofString(GSON.toJson(body))));
+    }
+
     public Response delete(String path) {
         return send(request(path).DELETE());
     }

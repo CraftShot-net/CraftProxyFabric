@@ -14,13 +14,21 @@ import java.util.List;
  * @param timestamp    epoch milliseconds
  * @param state        delivery state of outgoing messages
  * @param images       absolute URLs of attached images, never {@code null}
+ * @param editedAt     epoch milliseconds of the last edit, 0 when it was never edited
+ * @param deleted      {@code true} for a deleted message that only stays as a placeholder (no text, no images)
  */
 public record ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
-                          List<String> images) {
+                          List<String> images, long editedAt, boolean deleted) {
     public enum State {SENDING, SENT, FAILED}
 
     public ChatMessage {
-        images = images == null ? List.of() : List.copyOf(images);
+        images = images == null || deleted ? List.of() : List.copyOf(images);
+        text = text == null || deleted ? "" : text;
+    }
+
+    public ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
+                       List<String> images) {
+        this(id, friendId, outgoing, text, timestamp, state, images, 0L, false);
     }
 
     public ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state) {
@@ -28,7 +36,20 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
     }
 
     public ChatMessage withState(State state) {
-        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images);
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted);
+    }
+
+    public ChatMessage withText(String text, long editedAt) {
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted);
+    }
+
+    /** The placeholder that stays in the conversation once the message was deleted. */
+    public ChatMessage asDeleted() {
+        return new ChatMessage(id, friendId, outgoing, "", timestamp, state, List.of(), 0L, true);
+    }
+
+    public boolean edited() {
+        return editedAt > 0;
     }
 
     public boolean hasImages() {
@@ -37,6 +58,7 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
 
     /** One-line text for lists and toasts: image-only messages get a placeholder instead of nothing. */
     public String previewText() {
+        if (deleted) return I18n.get("screen.craftproxy.social.chat.deleted");
         if (text != null && !text.isBlank()) return text;
         return hasImages() ? I18n.get("screen.craftproxy.social.chat.attachment") : "";
     }

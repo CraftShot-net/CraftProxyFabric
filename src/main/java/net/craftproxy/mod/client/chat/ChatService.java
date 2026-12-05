@@ -92,4 +92,24 @@ public interface ChatService {
         return CompletableFuture.failedFuture(
                 new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Attachments are not supported"));
     }
+
+    /** Whether the player may edit and delete their own sent messages. */
+    default boolean supportsEditing() {
+        return false;
+    }
+
+    /**
+     * Replaces the text of an own message; completes with the stored message.
+     * Failures complete exceptionally, ideally with a {@link ChatSendException}.
+     */
+    default CompletableFuture<ChatMessage> edit(ChatMessage message, String text) {
+        return CompletableFuture.failedFuture(
+                new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Editing is not supported"));
+    }
+
+    /** Deletes an own message; it stays in the history as a placeholder ({@link ChatMessage#deleted()}). */
+    default CompletableFuture<Void> delete(ChatMessage message) {
+        return CompletableFuture.failedFuture(
+                new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Deleting is not supported"));
+    }
 }

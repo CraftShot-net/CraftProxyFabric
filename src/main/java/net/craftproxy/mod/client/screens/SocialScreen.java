@@ -99,6 +99,8 @@ public class SocialScreen extends UiScreen {
     private static final int COMPOSER_H = 20;
     private static final int ATTACH_STRIP_H = 38;
     private static final int ATTACH_TILE = 32;
+    /** Bar above the composer while a message is selected or edited. */
+    private static final int MESSAGE_BAR_H = 18;
     /** Largest single image preview in a message; several images become square tiles. */
     private static final int THUMB_MAX_W = 150;
     private static final int THUMB_MAX_H = 110;
@@ -140,6 +142,12 @@ public class SocialScreen extends UiScreen {
     private int lastContentH = -1;
     private ImageViewer viewer;
     private boolean composerHasImageButton;
+    /** Message clicked in the chat: highlighted, with copy / edit / delete in the bar above the composer. */
+    private String selectedMessageId;
+    /** Own message whose text is in the composer for editing; the draft it replaced waits in {@link #editDraft}. */
+    private ChatMessage editingMessage;
+    private String editDraft;
+    private boolean savingEdit;
 
     // --- Layout ---
     private int wx, wy, ww, wh, sideW;
@@ -509,6 +517,8 @@ public class SocialScreen extends UiScreen {
             this.setFocused(chatField.box);
             return;
         }
+        stopEditing();
+        selectedMessageId = null;
         if (selectedFriendId >= 0) drafts.put(selectedFriendId, chatField.getValue());
         selectedFriendId = friend.id();
         chatField.setVisible(true);
@@ -532,6 +542,8 @@ public class SocialScreen extends UiScreen {
                 return;
             }
         }
+        stopEditing();
+        selectedMessageId = null;
         selectedFriendId = friendId;
         chatField.setVisible(true);
         chatField.setValue(drafts.getOrDefault(friendId, ""));
@@ -542,6 +554,10 @@ public class SocialScreen extends UiScreen {
     }
 
     private void sendChatMessage() {
+        if (editingMessage != null) {
+            saveEdit();
+            return;
+        }
         UserDto friend = selectedFriend();
         String text = chatField.getValue().strip();
         List<ChatAttachment> images = List.copyOf(pending());
@@ -582,6 +598,103 @@ public class SocialScreen extends UiScreen {
         }));
     }
 
+    // --- Selecting, editing and deleting messages ---
+
+    private boolean canEdit(ChatMessage message) {
+        return message != null && chat().supportsEditing() && message.outgoing() && !message.deleted()
+                && message.state() == ChatMessage.State.SENT;
+    }
+
+    private static ChatMessage findMessage(List<ChatMessage> history, String id) {
+        if (id == null) return null;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            if (history.get(i).id().equals(id)) return history.get(i);
+        }
+        return null;
+    }
+
+    private void toggleSelection(ChatMessage message) {
+        UiButton.playClick();
+        selectedMessageId = message.id().equals(selectedMessageId) ? null : message.id();
+    }
+
+    /** Puts the text of an own message into the composer; Enter saves, Escape restores the draft. */
+    private void startEditing(ChatMessage message) {
+        if (!canEdit(message)) return;
+        if (editingMessage == null) editDraft = chatField.getValue();
+        editingMessage = message;
+        selectedMessageId = message.id();
+        chatField.setValue(message.text());
+        this.setFocused(chatField.box);
+    }
+
+    private void stopEditing() {
+        if (editingMessage == null) return;
+        editingMessage = null;
+        chatField.setValue(editDraft == null ? "" : editDraft);
+        editDraft = null;
+    }
+
+    private void saveEdit() {
+        ChatMessage message = editingMessage;
+        if (message == null || savingEdit) return;
+        String text = chatField.getValue().strip();
+        if (text.isEmpty() && !message.hasImages()) {
+            // Emptying a message means deleting it, but only after asking.
+            confirmDelete(message);
+            return;
+        }
+        if (text.equals(message.text().strip())) {
+            stopEditing();
+            return;
+        }
+        savingEdit = true;
+        chat().edit(message, text).whenComplete((stored, error) -> this.minecraft.execute(() -> {
+            savingEdit = false;
+            if (error != null) {
+                showNotice(tr("notice.edit_failed"), Icon.CLOSE, Theme.DANGER);
+                return;
+            }
+            if (editingMessage != null && editingMessage.id().equals(message.id())) stopEditing();
+        }));
+    }
+
+    private void confirmDelete(ChatMessage message) {
+        if (!canEdit(message)) return;
+        openDialog(new UiDialog(tr("chat.delete.title"), tr("chat.delete.message"), tr("chat.delete.confirm"), true,
+                () -> chat().delete(message).whenComplete((ignored, error) -> this.minecraft.execute(() -> {
+                    if (error != null) {
+                        showNotice(tr("notice.delete_failed"), Icon.CLOSE, Theme.DANGER);
+                        return;
+                    }
+                    if (editingMessage != null && editingMessage.id().equals(message.id())) stopEditing();
+                    if (message.id().equals(selectedMessageId)) selectedMessageId = null;
+                }))));
+    }
+
+    /** Right-click menu of a message: copy, and edit / delete for own messages. */
+    private void addMessageActions(ContextMenu menu, ChatMessage message, boolean withCopy) {
+        if (withCopy && !message.text().isBlank()) {
+            menu.add(trs("chat.copy"), Icon.COPY, () -> copyToClipboard(message.text()));
+        }
+        if (canEdit(message)) {
+            menu.add(trs("chat.edit"), Icon.PENCIL, () -> startEditing(message));
+            menu.danger(trs("chat.delete"), Icon.TRASH, () -> confirmDelete(message));
+        }
+    }
+
+    /** Drops selection and edit mode when their message was deleted (here or on another device). */
+    private void validateMessageState(List<ChatMessage> history) {
+        if (editingMessage != null) {
+            ChatMessage current = findMessage(history, editingMessage.id());
+            if (current != null && current.deleted()) stopEditing();
+        }
+        if (selectedMessageId != null) {
+            ChatMessage current = findMessage(history, selectedMessageId);
+            if (current != null && current.deleted()) selectedMessageId = null;
+        }
+    }
+
     private void showSendFailure(ChatSendException.Reason reason, boolean upload) {
         Component text = switch (reason) {
             case TOO_LARGE -> tr("notice.image_too_large", maxImageMegabytes());
@@ -606,7 +719,7 @@ public class SocialScreen extends UiScreen {
     }
 
     private boolean canAttachImages() {
-        return chat().supportsImages() && selectedFriend() != null && !uploading;
+        return chat().supportsImages() && selectedFriend() != null && !uploading && editingMessage == null;
     }
 
     private void pickImages() {
@@ -1202,7 +1315,7 @@ public class SocialScreen extends UiScreen {
         if (composerHasImageButton != chat().supportsImages()) layoutWidgets();
         chatField.setVisible(hasFriend);
         sendButton.visible = hasFriend;
-        imageButton.visible = hasFriend && composerHasImageButton;
+        imageButton.visible = hasFriend && composerHasImageButton && editingMessage == null;
         inviteButton.visible = hasFriend;
         moreButton.visible = hasFriend;
 
@@ -1261,11 +1374,14 @@ public class SocialScreen extends UiScreen {
         int composerY = chatField.y;
         List<ChatAttachment> attachments = pending();
         boolean showStrip = !attachments.isEmpty() || preparingImages > 0;
-        int messagesBottom = composerY - 6 - (showStrip ? ATTACH_STRIP_H : 0);
+        List<ChatMessage> history = chat().history(friend.id());
+        validateMessageState(history);
+        ChatMessage selectedMessage = findMessage(history, selectedMessageId);
+        boolean showBar = editingMessage != null || selectedMessage != null;
+        int messagesBottom = composerY - 6 - (showStrip ? ATTACH_STRIP_H : 0) - (showBar ? MESSAGE_BAR_H : 0);
         // Capture the old position before new bounds or taller content change maxScroll().
         boolean wasAtBottom = chatScroll.isAtBottom();
         chatScroll.setBounds(px + 4, messagesTop, pw - 8, messagesBottom - messagesTop);
-        List<ChatMessage> history = chat().history(friend.id());
         List<ChatItem> items = layoutMessages(history, chatScroll.w - 16);
         int contentH = items.isEmpty() ? 0 : items.get(items.size() - 1).y() + items.get(items.size() - 1).h() + 10;
         chatScroll.setContentHeight(contentH);
@@ -1307,11 +1423,68 @@ public class SocialScreen extends UiScreen {
 
         // Composer
         if (showStrip) drawAttachmentStrip(g, attachments, px + 10, messagesBottom + 3, mx, my);
-        sendButton.loading = uploading;
+        if (showBar) {
+            int barY = messagesBottom + (showStrip ? ATTACH_STRIP_H : 0) + 1;
+            drawMessageBar(g, selectedMessage, px + 10, barY, pw - 20, mx, my);
+        }
+        sendButton.loading = uploading || savingEdit;
         chatField.draw(g, mx, my);
         if (imageButton.visible) drawButton(g, imageButton, mx, my);
         drawButton(g, sendButton, mx, my);
         UiRender.alpha = saved;
+    }
+
+    /** "Editing message" while editing, otherwise the selected message with copy / edit / delete. */
+    private void drawMessageBar(Gfx g, ChatMessage selected, int x, int y, int w, int mx, int my) {
+        int h = MESSAGE_BAR_H - 2;
+        UiRender.card(g, x, y, w, h, 3, Theme.SURFACE, editingMessage != null ? Theme.ACCENT_DIM : Theme.BORDER);
+        int bx = x + w - 2;
+        boolean editing = editingMessage != null;
+        bx = barButton(g, "bar:close", null, Icon.CLOSE, Theme.TEXT_SECONDARY, bx, y + 2, mx, my,
+                trs(editing ? "chat.cancel_edit" : "chat.deselect"), () -> {
+                    if (editingMessage != null) stopEditing();
+                    else selectedMessageId = null;
+                });
+        if (editing) {
+            Icon.PENCIL.draw(g, x + 6, y + 4, 1, Theme.ACCENT_HOVER);
+            String label = UiRender.ellipsize(this.font, trs("chat.editing"), bx - x - 22);
+            UiRender.text(g, this.font, label, x + 17, y + 4, Theme.TEXT_SECONDARY);
+            return;
+        }
+        if (canEdit(selected)) {
+            bx = barButton(g, "bar:delete", trs("chat.delete"), Icon.TRASH, Theme.DANGER_HOVER, bx - 2, y + 2, mx, my,
+                    null, () -> confirmDelete(selected));
+            bx = barButton(g, "bar:edit", trs("chat.edit"), Icon.PENCIL, Theme.TEXT, bx - 2, y + 2, mx, my,
+                    null, () -> startEditing(selected));
+        }
+        if (!selected.text().isBlank()) {
+            bx = barButton(g, "bar:copy", trs("chat.copy_short"), Icon.COPY, Theme.TEXT, bx - 2, y + 2, mx, my,
+                    null, () -> copyToClipboard(selected.text()));
+        }
+        String preview = selected.previewText().replace('\n', ' ');
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, preview, bx - x - 12), x + 6, y + 4, Theme.TEXT_MUTED);
+    }
+
+    /** Small button of the message bar, right-aligned at {@code right}; returns its left edge. */
+    private int barButton(Gfx g, String key, String label, Icon icon, int color, int right, int y,
+                          int mx, int my, String tooltip, Runnable action) {
+        int w = label == null ? 12 : 4 + icon.width + 3 + this.font.width(label) + 4;
+        int x = right - w;
+        boolean hovered = UiRender.inside(mx, my, x, y, w, 12);
+        float t = hover.update(key, hovered);
+        UiRender.roundRect(g, x, y, w, 12, 2, Theme.mix(Theme.SURFACE, Theme.SURFACE_ACTIVE, t));
+        if (label == null) {
+            icon.drawCentered(g, x + 6, y + 6, 1, Theme.mix(color, Theme.TEXT, t));
+        } else {
+            icon.draw(g, x + 4, y + (12 - icon.height) / 2, 1, color);
+            UiRender.text(g, this.font, label, x + 4 + icon.width + 3, y + 2, color);
+        }
+        if (hovered && tooltip != null) showTooltip(tooltip);
+        hits.add(x, y, w, 12, () -> {
+            UiButton.playClick();
+            action.run();
+        });
+        return x;
     }
 
     private int guiScale() {
@@ -1451,9 +1624,11 @@ public class SocialScreen extends UiScreen {
                     && message.timestamp() - previous.timestamp() < GROUP_WINDOW_MS;
             if (previous != null) y += grouped ? 2 : 6;
 
-            boolean hasText = !message.text().isBlank();
-            List<FormattedCharSequence> lines = hasText
-                    ? this.font.split(Component.literal(message.text()), maxBubble - 12) : List.of();
+            boolean hasText = !message.text().isBlank() || message.deleted();
+            Component body = message.deleted()
+                    ? Component.literal(trs("chat.deleted")).withStyle(st -> st.withItalic(true))
+                    : Component.literal(message.text());
+            List<FormattedCharSequence> lines = hasText ? this.font.split(body, maxBubble - 12) : List.of();
             int textW = 0;
             for (FormattedCharSequence line : lines) textW = Math.max(textW, this.font.width(line));
             ImageBox images = imageBox(message.images(), maxBubble - 6);
@@ -1474,8 +1649,10 @@ public class SocialScreen extends UiScreen {
             boolean lastOfGroup = next == null || next.outgoing() != message.outgoing()
                     || next.timestamp() - message.timestamp() >= GROUP_WINDOW_MS
                     || !dateOf(next.timestamp()).equals(day);
-            int h = bubbleH + (lastOfGroup ? 11 : 0);
-            items.add(new ChatItem(y, h, null, message, lines, bubbleW, bubbleH, textTop, images, lastOfGroup));
+            // "(edited)" sits in the meta line, so edited messages always get one.
+            boolean showMeta = lastOfGroup || message.edited();
+            int h = bubbleH + (showMeta ? 11 : 0);
+            items.add(new ChatItem(y, h, null, message, lines, bubbleW, bubbleH, textTop, images, showMeta));
             y += h;
             previous = message;
         }
@@ -1498,7 +1675,21 @@ public class SocialScreen extends UiScreen {
         int bx = out ? right - item.bubbleW() : left;
         int bg = message.state() == ChatMessage.State.FAILED ? Theme.withAlpha(Theme.DANGER, 0x80) : (out ? Theme.BUBBLE_OUT : Theme.BUBBLE_IN);
         boolean hasText = !item.lines().isEmpty();
-        if (hasText) UiRender.roundRect(g, bx, y, item.bubbleW(), bubbleH, 5, bg);
+        boolean deleted = message.deleted();
+        boolean selected = message.id().equals(selectedMessageId)
+                || (editingMessage != null && editingMessage.id().equals(message.id()));
+        boolean hovered = inChat && !deleted && UiRender.inside(mx, my, bx, y, item.bubbleW(), bubbleH);
+        if (hovered || selected) bg = Theme.mix(bg, 0xFFFFFFFF, selected ? 0.10F : 0.05F);
+        if (deleted) UiRender.roundBorder(g, bx, y, item.bubbleW(), bubbleH, 5, Theme.BORDER_STRONG);
+        else if (hasText) UiRender.roundRect(g, bx, y, item.bubbleW(), bubbleH, 5, bg);
+        if (!deleted) {
+            // Registered before the images, so clicks on an image still open the viewer.
+            hits.add(bx, y, item.bubbleW(), bubbleH, (cx, cy) -> toggleSelection(message), (cx, cy) -> {
+                ContextMenu menu = new ContextMenu();
+                addMessageActions(menu, message, true);
+                openContextMenu(menu, cx, cy);
+            });
+        }
         if (item.images() != null) {
             // Inside a text bubble the images sit on the bubble color, alone on the window background.
             int ix = hasText ? (out ? bx + item.bubbleW() - 3 - item.images().w() : bx + 3) : bx;
@@ -1506,22 +1697,19 @@ public class SocialScreen extends UiScreen {
         }
         int ty = y + item.textTop() + 4;
         for (FormattedCharSequence line : item.lines()) {
-            UiRender.text(g, this.font, line, bx + 6, ty, out ? Theme.TEXT_ON_ACCENT : Theme.TEXT);
+            UiRender.text(g, this.font, line, bx + 6, ty, deleted ? Theme.TEXT_MUTED : out ? Theme.TEXT_ON_ACCENT : Theme.TEXT);
             ty += 10;
         }
         if (item.showMeta()) {
             String meta = Instant.ofEpochMilli(message.timestamp()).atZone(ZoneId.systemDefault()).format(TIME_FORMAT);
             if (message.state() == ChatMessage.State.SENDING) meta = trs("chat.sending");
             else if (message.state() == ChatMessage.State.FAILED) meta = trs("chat.failed");
+            else if (message.edited()) meta += " " + trs("chat.edited");
             int color = message.state() == ChatMessage.State.FAILED ? Theme.DANGER_HOVER : Theme.TEXT_MUTED;
             if (out) UiRender.textRight(g, this.font, meta, right - 2, y + bubbleH + 2, color);
             else UiRender.text(g, this.font, meta, bx + 2, y + bubbleH + 2, color);
         }
-        if (hasText) {
-            int textY = y + item.textTop();
-            hits.add(bx, textY, item.bubbleW(), bubbleH - item.textTop(), null, (cx, cy) -> openContextMenu(new ContextMenu()
-                    .add(trs("chat.copy"), Icon.COPY, () -> copyToClipboard(message.text())), cx, cy));
-        }
+        if (selected) UiRender.roundBorder(g, bx - 1, y - 1, item.bubbleW() + 2, bubbleH + 2, 6, Theme.ACCENT);
     }
 
     private void drawMessageImages(Gfx g, ChatMessage message, ImageBox box, int x, int y, int bg,
@@ -1543,9 +1731,7 @@ public class SocialScreen extends UiScreen {
                         .add(trs("image.view"), Icon.IMAGE, () -> openViewer(urls, index))
                         .add(trs("image.copy_link"), Icon.COPY, () -> copyToClipboard(url))
                         .add(trs("image.open"), Icon.WORLD, () -> ClientCompat.openLink(this, url));
-                if (!message.text().isBlank()) {
-                    menu.add(trs("chat.copy"), Icon.COPY, () -> copyToClipboard(message.text()));
-                }
+                addMessageActions(menu, message, true);
                 openContextMenu(menu, cx, cy);
             });
         }
@@ -1568,9 +1754,19 @@ public class SocialScreen extends UiScreen {
 
     @Override
     protected boolean onEscape() {
-        if (viewer == null) return false;
-        viewer = null;
-        return true;
+        if (viewer != null) {
+            viewer = null;
+            return true;
+        }
+        if (editingMessage != null) {
+            stopEditing();
+            return true;
+        }
+        if (selectedMessageId != null) {
+            selectedMessageId = null;
+            return true;
+        }
+        return false;
     }
 
     @Override
@@ -1610,7 +1806,10 @@ public class SocialScreen extends UiScreen {
             }
             if (clickField(searchField, mx, my) || clickField(chatField, mx, my)) return true;
         }
-        return hits.click(mx, my, button);
+        boolean handled = hits.click(mx, my, button);
+        // A click into the empty part of the chat drops the message selection.
+        if (!handled && button == 0 && chatScroll.contains(mx, my)) selectedMessageId = null;
+        return handled;
     }
 
     @Override
@@ -1640,6 +1839,27 @@ public class SocialScreen extends UiScreen {
             }
             if (chatField.isFocused()) {
                 sendChatMessage();
+                return true;
+            }
+        }
+        UserDto friend = selectedFriend();
+        if (friend == null) return false;
+        // Arrow up in an empty composer edits the newest own message, like in most chat apps.
+        if (key == InputConstants.KEY_UP && chatField.isFocused() && editingMessage == null
+                && chatField.getValue().isEmpty() && pending().isEmpty()) {
+            List<ChatMessage> history = chat().history(friend.id());
+            for (int i = history.size() - 1; i >= 0; i--) {
+                if (canEdit(history.get(i))) {
+                    startEditing(history.get(i));
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (key == InputConstants.KEY_DELETE && !chatField.isFocused() && !searchField.isFocused()) {
+            ChatMessage selected = findMessage(chat().history(friend.id()), selectedMessageId);
+            if (canEdit(selected)) {
+                confirmDelete(selected);
                 return true;
             }
         }
