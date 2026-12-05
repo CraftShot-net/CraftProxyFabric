@@ -21,14 +21,15 @@ import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.win32.W32APIOptions;
 import net.craftproxy.mod.client.chat.ChatServices;
 import net.craftproxy.mod.client.config.ClientSettings;
+import net.craftproxy.mod.client.managers.FriendManager;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Unread messages as a red number on the game's taskbar button (Windows), like Discord does.
- * Gone again as soon as nothing is unread.
+ * The number of the Social button (unread messages, friend requests, world invites) as a red badge on
+ * the game's taskbar button (Windows), like Discord does. Gone again as soon as nothing is open.
  * <p>
  * Uses the shell's {@code ITaskbarList3::SetOverlayIcon} through JNA, which every Minecraft version
  * ships, so it works the same with GLFW and SDL windows. All COM calls stay on one thread.
@@ -56,6 +57,7 @@ public final class TaskbarBadge {
     private static WinDef.HWND window;
     private static int shown;
     private static boolean failed;
+    private static boolean loggedFailure;
 
     private TaskbarBadge() {
     }
@@ -70,7 +72,7 @@ public final class TaskbarBadge {
     private static void tick() {
         if (failed) return;
         try {
-            int count = ClientSettings.get(ClientSettings.Toggle.TASKBAR_BADGE) ? ChatServices.get().unreadTotal() : 0;
+            int count = ClientSettings.get(ClientSettings.Toggle.TASKBAR_BADGE) ? pendingCount() : 0;
             WinDef.HWND current = gameWindow();
             if (current == null) return;
             // A new window (e.g. after a fullscreen switch) starts without overlay.
@@ -79,11 +81,27 @@ public final class TaskbarBadge {
                 shown = 0;
             }
             if (count == shown) return;
-            if (show(window, count)) shown = count;
+            if (show(window, count)) {
+                shown = count;
+                System.out.println("[CraftProxy] Taskbar badge: " + count);
+            } else if (!loggedFailure) {
+                loggedFailure = true;
+                System.out.println("[CraftProxy] Taskbar badge could not be set (count " + count + ")");
+            }
         } catch (Throwable t) {
             failed = true;
             System.out.println("[CraftProxy] Taskbar badge disabled: " + t);
         }
+    }
+
+    /** Same sum as the badge on the Social button: friend requests, world invites and unread messages. */
+    private static int pendingCount() {
+        int count = ChatServices.get().unreadTotal();
+        if (FriendManager.isInitialized()) {
+            FriendManager manager = FriendManager.getInstance();
+            count += manager.getCachedPendingRequests().size() + manager.getCachedWorldInvites().size();
+        }
+        return count;
     }
 
     /** Sets the overlay of {@code hwnd} to {@code count}, or removes it for 0. Must run on {@link #THREAD}. */
@@ -96,7 +114,7 @@ public final class TaskbarBadge {
         WinDef.HICON icon = createIcon(count > 9 ? "9+" : String.valueOf(count));
         if (icon == null) return false;
         try {
-            String text = count == 1 ? "1 unread message" : count + " unread messages";
+            String text = count == 1 ? "1 new notification" : count + " new notifications";
             return COMUtils.SUCCEEDED(list.setOverlayIcon(hwnd, icon, new WString(text)));
         } finally {
             // The taskbar keeps its own copy.
