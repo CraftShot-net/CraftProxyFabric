@@ -2,7 +2,7 @@
 id = "craftproxy"
 name = "CraftProxy"
 group = "net.craftproxy.mod"
-version = "1.4.1"
+version = "1.5.0"
 channel_tag = ""
 description = "Host your Minecraft World to the public. Only the Host needs the Mod!"
 authors = ["Timeox2k"]

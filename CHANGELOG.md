@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0
+
+- Edit and delete your own direct messages: hover a message or right-click it. Deleted messages stay as a placeholder.
+- Select text in messages with the mouse like anywhere else: drag, double-click a word, triple-click a line, Ctrl+C to copy.
+- Links in messages are clickable and the first one gets a preview card. Right-click a link to open or copy it.
+- System notifications for new messages and world invites while Minecraft is in the background (Windows, macOS, Linux). Turn them off in Settings > Notifications.
+- On Windows, the Minecraft taskbar button shows how many messages, friend requests and invites are waiting.
+- If logging in to CraftProxy fails, the mod now keeps trying instead of leaving you offline until the next restart, and tells you in chat.
+- The tunnel tries a failed login again a few times before it gives up with a clear message.
+- The first click on Invite now sends the invite, even while the tunnel is still starting.
+
 ## 1.4.1
 
 - Fixed login and tunnels failing with "Auth failed" when Minecraft is started through a launcher sandbox, such as the Modrinth app's sandbox.
