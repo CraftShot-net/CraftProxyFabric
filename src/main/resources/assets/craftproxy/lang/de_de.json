@@ -181,6 +181,8 @@
   "screen.craftproxy.settings.option.world_invite_toasts.description": "Zeigt eine Benachrichtigung, wenn dich ein Freund in seine Welt einlädt. Einladungen erscheinen weiterhin im Social-Menü.",
   "screen.craftproxy.settings.option.desktop_notifications": "System-Benachrichtigungen",
   "screen.craftproxy.settings.option.desktop_notifications.description": "Zeigt Nachrichten und Welt-Einladungen auch als Benachrichtigung deines Betriebssystems, solange Minecraft im Hintergrund ist.",
+  "screen.craftproxy.settings.option.taskbar_badge": "Ungelesen-Zähler in der Taskleiste",
+  "screen.craftproxy.settings.option.taskbar_badge.description": "Zeigt die Zahl ungelesener Nachrichten als rotes Abzeichen am Minecraft-Symbol in der Taskleiste (Windows), bis du sie gelesen hast.",
   "notification.craftproxy.world_invite.title": "Welt-Einladung von %s",
   "screen.craftproxy.settings.option.show_own_cape": "Eigenes Cape anzeigen",
   "screen.craftproxy.settings.option.show_own_cape.description": "Zeigt dein ausgerüstetes CraftProxy-Cape an deinem Charakter. Ändert nur, was du siehst.",

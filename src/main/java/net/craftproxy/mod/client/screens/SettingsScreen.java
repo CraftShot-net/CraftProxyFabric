@@ -32,7 +32,7 @@ public class SettingsScreen extends UiScreen {
 
     private enum Category {
         PRIVACY("privacy", Icon.LOCK, Toggle.APPEAR_OFFLINE, Toggle.SHOW_MY_BADGE, Toggle.DISCORD_PRESENCE, Toggle.DISCORD_SHOW_SERVER),
-        NOTIFICATIONS("notifications", Icon.BELL, Toggle.MESSAGE_TOASTS, Toggle.WORLD_INVITE_TOASTS, Toggle.DESKTOP_NOTIFICATIONS),
+        NOTIFICATIONS("notifications", Icon.BELL, Toggle.MESSAGE_TOASTS, Toggle.WORLD_INVITE_TOASTS, Toggle.DESKTOP_NOTIFICATIONS, Toggle.TASKBAR_BADGE),
         COSMETICS("cosmetics", Icon.CAPE, Toggle.SHOW_OWN_CAPE, Toggle.SHOW_OTHER_CAPES, Toggle.SHOW_OTHER_BADGES),
         INTERFACE("interface", Icon.GRID, Toggle.MENU_BUTTONS, Toggle.COMPACT_MENU_BUTTONS);
 

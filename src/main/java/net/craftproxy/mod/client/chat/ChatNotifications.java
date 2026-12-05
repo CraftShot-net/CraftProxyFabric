@@ -4,6 +4,7 @@ import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.gui.ChatToast;
 import net.craftproxy.mod.client.managers.FriendManager;
 import net.craftproxy.mod.client.utils.DesktopNotifications;
+import net.craftproxy.mod.client.utils.TaskbarBadge;
 import net.minecraft.client.Minecraft;
 
 /**
@@ -16,6 +17,7 @@ public final class ChatNotifications {
 
     public static void register() {
         ChatServices.get().addIncomingListener(ChatNotifications::show);
+        TaskbarBadge.start();
     }
 
     /** Called on a network thread; toasts must be added on the render thread. */
