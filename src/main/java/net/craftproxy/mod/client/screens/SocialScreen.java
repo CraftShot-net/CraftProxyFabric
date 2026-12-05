@@ -34,7 +34,6 @@ import net.craftproxy.mod.client.ui.UiScreen;
 import net.craftproxy.mod.client.ui.UiTextField;
 import net.craftproxy.mod.client.utils.SkinManager;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
@@ -147,8 +146,19 @@ public class SocialScreen extends UiScreen {
     private int lastContentH = -1;
     private ImageViewer viewer;
     private boolean composerHasImageButton;
-    /** Message clicked in the chat: highlighted, with copy / edit / delete in the bar above the composer. */
-    private String selectedMessageId;
+    /** Text selected with the mouse inside one message: [min(anchor, focus), max(anchor, focus)) of its text. */
+    private String selMessageId;
+    private int selAnchor;
+    private int selFocus;
+    private boolean selecting;
+    /** Link under the mouse when the press started; opened on release unless the mouse dragged a selection. */
+    private String pressLink;
+    private String lastClickMessage;
+    private int lastClickOffset;
+    private long lastClickAt;
+    private int clickCount;
+    /** Where the selectable text of each visible message was drawn this frame. */
+    private final Map<String, TextBox> textBoxes = new HashMap<>();
     /** Own message whose text is in the composer for editing; the draft it replaced waits in {@link #editDraft}. */
     private ChatMessage editingMessage;
     private String editDraft;
@@ -523,7 +533,7 @@ public class SocialScreen extends UiScreen {
             return;
         }
         stopEditing();
-        selectedMessageId = null;
+        clearTextSelection();
         if (selectedFriendId >= 0) drafts.put(selectedFriendId, chatField.getValue());
         selectedFriendId = friend.id();
         chatField.setVisible(true);
@@ -548,7 +558,7 @@ public class SocialScreen extends UiScreen {
             }
         }
         stopEditing();
-        selectedMessageId = null;
+        clearTextSelection();
         selectedFriendId = friendId;
         chatField.setVisible(true);
         chatField.setValue(drafts.getOrDefault(friendId, ""));
@@ -618,17 +628,11 @@ public class SocialScreen extends UiScreen {
         return null;
     }
 
-    private void toggleSelection(ChatMessage message) {
-        UiButton.playClick();
-        selectedMessageId = message.id().equals(selectedMessageId) ? null : message.id();
-    }
-
     /** Puts the text of an own message into the composer; Enter saves, Escape restores the draft. */
     private void startEditing(ChatMessage message) {
         if (!canEdit(message)) return;
         if (editingMessage == null) editDraft = chatField.getValue();
         editingMessage = message;
-        selectedMessageId = message.id();
         chatField.setValue(message.text());
         this.setFocused(chatField.box);
     }
@@ -673,12 +677,16 @@ public class SocialScreen extends UiScreen {
                         return;
                     }
                     if (editingMessage != null && editingMessage.id().equals(message.id())) stopEditing();
-                    if (message.id().equals(selectedMessageId)) selectedMessageId = null;
+                    if (message.id().equals(selMessageId)) clearTextSelection();
                 }))));
     }
 
-    /** Right-click menu of a message: copy, and edit / delete for own messages. */
+    /** Right-click menu of a message: copy (the selection, the whole text), and edit / delete for own messages. */
     private void addMessageActions(ContextMenu menu, ChatMessage message, boolean withCopy) {
+        String selection = selectedText(message);
+        if (selection != null) {
+            menu.add(trs("chat.copy_selection"), Icon.COPY, () -> copyToClipboard(selection));
+        }
         if (withCopy && !message.text().isBlank()) {
             menu.add(trs("chat.copy"), Icon.COPY, () -> copyToClipboard(message.text()));
         }
@@ -694,11 +702,233 @@ public class SocialScreen extends UiScreen {
             ChatMessage current = findMessage(history, editingMessage.id());
             if (current != null && current.deleted()) stopEditing();
         }
-        if (selectedMessageId != null) {
-            ChatMessage current = findMessage(history, selectedMessageId);
-            if (current != null && current.deleted()) selectedMessageId = null;
+        if (selMessageId != null) {
+            ChatMessage current = findMessage(history, selMessageId);
+            int length = current == null ? -1 : current.text().length();
+            if (current == null || current.deleted() || Math.max(selAnchor, selFocus) > length) clearTextSelection();
         }
     }
+
+    // --- Text selection ---
+
+    private record TextBox(ChatItem item, int bx, int y) {
+        int top() {
+            return y + item.textTop() + 4;
+        }
+    }
+
+    private void clearTextSelection() {
+        selMessageId = null;
+        selAnchor = selFocus = 0;
+        selecting = false;
+        pressLink = null;
+    }
+
+    /** The selected part of {@code message}, or {@code null} when nothing of it is selected. */
+    private String selectedText(ChatMessage message) {
+        if (selMessageId == null || !selMessageId.equals(message.id()) || selAnchor == selFocus) return null;
+        String text = message.text();
+        int a = Math.min(selAnchor, selFocus), b = Math.max(selAnchor, selFocus);
+        if (b > text.length()) return null;
+        return text.substring(a, b);
+    }
+
+    /**
+     * Lines of {@code text} as [start, end) offsets, wrapped at spaces to {@code maxW} pixels; words wider
+     * than a line are broken anywhere. The space at a wrap and the line break itself belong to no line.
+     */
+    private List<int[]> wrap(String text, int maxW) {
+        List<int[]> lines = new ArrayList<>();
+        int lineStart = 0;
+        while (true) {
+            int newline = text.indexOf('\n', lineStart);
+            int paragraphEnd = newline < 0 ? text.length() : newline;
+            int start = lineStart;
+            if (start == paragraphEnd) lines.add(new int[]{start, start});
+            while (start < paragraphEnd) {
+                int end = start;
+                int width = 0;
+                while (end < paragraphEnd) {
+                    int next = text.offsetByCodePoints(end, 1);
+                    int w = this.font.width(text.substring(end, next));
+                    if (width + w > maxW && end > start) break;
+                    width += w;
+                    end = next;
+                }
+                if (end < paragraphEnd) {
+                    int space = -1;
+                    for (int i = end; i > start; i--) {
+                        if (text.charAt(i) == ' ') {
+                            space = i;
+                            break;
+                        }
+                    }
+                    if (space > start) {
+                        lines.add(new int[]{start, space});
+                        start = space + 1;
+                        continue;
+                    }
+                }
+                lines.add(new int[]{start, end});
+                start = end;
+            }
+            if (newline < 0) break;
+            lineStart = newline + 1;
+        }
+        return lines;
+    }
+
+    /** One wrapped line, with links underlined and tinted; same width as the plain substring. */
+    private static FormattedCharSequence lineText(String text, int start, int end, List<LinkPreviews.Link> links,
+                                                  boolean outgoing) {
+        int color = (outgoing ? 0xFFDCE4FF : Theme.ACCENT_HOVER) & 0xFFFFFF;
+        MutableComponent line = Component.empty();
+        int pos = start;
+        for (LinkPreviews.Link link : links) {
+            int from = Math.max(link.start(), start), to = Math.min(link.end(), end);
+            if (from >= to) continue;
+            if (from > pos) line.append(Component.literal(text.substring(pos, from)));
+            line.append(Component.literal(text.substring(from, to))
+                    .withStyle(st -> st.withUnderlined(true).withColor(color)));
+            pos = to;
+        }
+        if (pos < end) line.append(Component.literal(text.substring(pos, end)));
+        return line.getVisualOrderText();
+    }
+
+    /** Cursor position (offset between two characters) nearest to the mouse; above/below the text clamps to its ends. */
+    private int offsetAt(TextBox box, double mx, double my) {
+        ChatItem item = box.item();
+        int[] starts = item.lineStarts(), ends = item.lineEnds();
+        if (my < box.top()) return starts[0];
+        int line = (int) ((my - box.top()) / 10);
+        if (line >= starts.length) return ends[ends.length - 1];
+        String text = item.message().text();
+        double dx = mx - (box.bx() + 6);
+        int s = starts[line], e = ends[line];
+        if (dx <= 0) return s;
+        int x = 0;
+        for (int k = s; k < e; ) {
+            int next = text.offsetByCodePoints(k, 1);
+            int w = this.font.width(text.substring(k, next));
+            if (dx < x + w / 2.0) return k;
+            x += w;
+            k = next;
+        }
+        return e;
+    }
+
+    /** Index of the character under the mouse, or -1 when the mouse is not over text. */
+    private int charAt(TextBox box, double mx, double my) {
+        ChatItem item = box.item();
+        if (my < box.top()) return -1;
+        int line = (int) ((my - box.top()) / 10);
+        if (line >= item.lineStarts().length) return -1;
+        String text = item.message().text();
+        double dx = mx - (box.bx() + 6);
+        if (dx < 0) return -1;
+        int x = 0;
+        for (int k = item.lineStarts()[line]; k < item.lineEnds()[line]; ) {
+            int next = text.offsetByCodePoints(k, 1);
+            x += this.font.width(text.substring(k, next));
+            if (dx < x) return k;
+            k = next;
+        }
+        return -1;
+    }
+
+    private static String linkContaining(ChatItem item, int index) {
+        if (index < 0 || item.links() == null) return null;
+        for (LinkPreviews.Link link : item.links()) {
+            if (index >= link.start() && index < link.end()) return link.url();
+        }
+        return null;
+    }
+
+    private String linkAt(TextBox box, double mx, double my) {
+        return linkContaining(box.item(), charAt(box, mx, my));
+    }
+
+    private TextBox textBoxAt(double mx, double my) {
+        if (!chatScroll.contains(mx, my)) return null;
+        for (TextBox box : textBoxes.values()) {
+            ChatItem item = box.item();
+            int top = box.y() + item.textTop();
+            if (UiRender.inside((int) mx, (int) my, box.bx(), top, item.bubbleW(), item.lineStarts().length * 10 + 8)) {
+                return box;
+            }
+        }
+        return null;
+    }
+
+    /** Mouse press on message text: starts a selection; a second click selects the word, a third the message. */
+    private boolean beginTextSelection(double mx, double my) {
+        TextBox box = textBoxAt(mx, my);
+        if (box == null) return false;
+        ChatMessage message = box.item().message();
+        String text = message.text();
+        int offset = offsetAt(box, mx, my);
+        long now = System.currentTimeMillis();
+        boolean repeat = message.id().equals(lastClickMessage) && now - lastClickAt < 400
+                && Math.abs(offset - lastClickOffset) <= 1;
+        clickCount = repeat ? clickCount + 1 : 1;
+        lastClickAt = now;
+        lastClickMessage = message.id();
+        lastClickOffset = offset;
+
+        selMessageId = message.id();
+        pressLink = null;
+        if (clickCount == 2) {
+            int start = offset, end = offset;
+            int at = Math.min(offset, text.length() - 1);
+            boolean word = at >= 0 && isWordChar(text.charAt(at));
+            if (!word && offset > 0 && isWordChar(text.charAt(offset - 1))) {
+                word = true;
+            }
+            if (word) {
+                while (start > 0 && isWordChar(text.charAt(start - 1))) start--;
+                while (end < text.length() && isWordChar(text.charAt(end))) end++;
+            }
+            selAnchor = start;
+            selFocus = end;
+            selecting = false;
+        } else if (clickCount >= 3) {
+            selAnchor = 0;
+            selFocus = text.length();
+            selecting = false;
+        } else {
+            selAnchor = selFocus = offset;
+            selecting = true;
+            pressLink = linkAt(box, mx, my);
+        }
+        return true;
+    }
+
+    private static boolean isWordChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '-' || c == '\'';
+    }
+
+    /** Highlight behind the selected part of each line. */
+    private void drawSelection(Gfx g, ChatItem item, int bx, int y, boolean out) {
+        if (selMessageId == null || !selMessageId.equals(item.message().id()) || selAnchor == selFocus) return;
+        String text = item.message().text();
+        int a = Math.min(selAnchor, selFocus), b = Math.max(selAnchor, selFocus);
+        int color = out ? 0x66FFFFFF : Theme.withAlpha(Theme.ACCENT, 0x99);
+        int ty = y + item.textTop() + 4;
+        int[] starts = item.lineStarts(), ends = item.lineEnds();
+        for (int i = 0; i < starts.length; i++, ty += 10) {
+            int s = starts[i], e = ends[i];
+            int from = Math.max(a, s), to = Math.min(b, e);
+            // The hidden space or line break after a line counts as selected when the selection goes on.
+            boolean continues = b > e && a <= e && i + 1 < starts.length;
+            if (from >= to && !continues) continue;
+            if (from > to) continue;
+            int x0 = bx + 6 + this.font.width(text.substring(s, from));
+            int x1 = bx + 6 + this.font.width(text.substring(s, to)) + (continues ? 3 : 0);
+            UiRender.fill(g, x0, ty - 1, x1, ty + 9, color);
+        }
+    }
+
 
     private void showSendFailure(ChatSendException.Reason reason, boolean upload) {
         Component text = switch (reason) {
@@ -1381,8 +1611,7 @@ public class SocialScreen extends UiScreen {
         boolean showStrip = !attachments.isEmpty() || preparingImages > 0;
         List<ChatMessage> history = chat().history(friend.id());
         validateMessageState(history);
-        ChatMessage selectedMessage = findMessage(history, selectedMessageId);
-        boolean showBar = editingMessage != null || selectedMessage != null;
+        boolean showBar = editingMessage != null;
         int messagesBottom = composerY - 6 - (showStrip ? ATTACH_STRIP_H : 0) - (showBar ? MESSAGE_BAR_H : 0);
         // Capture the old position before new bounds or taller content change maxScroll().
         boolean wasAtBottom = chatScroll.isAtBottom();
@@ -1404,6 +1633,7 @@ public class SocialScreen extends UiScreen {
         lastContentH = contentH;
         chatScroll.update();
 
+        textBoxes.clear();
         if (history.isEmpty()) {
             int cy = chatScroll.y + chatScroll.h / 2;
             Icon.CHAT.drawCentered(g, px + pw / 2, cy - 18, 2, Theme.withAlpha(Theme.TEXT_MUTED, 0x90));
@@ -1430,7 +1660,7 @@ public class SocialScreen extends UiScreen {
         if (showStrip) drawAttachmentStrip(g, attachments, px + 10, messagesBottom + 3, mx, my);
         if (showBar) {
             int barY = messagesBottom + (showStrip ? ATTACH_STRIP_H : 0) + 1;
-            drawMessageBar(g, selectedMessage, px + 10, barY, pw - 20, mx, my);
+            drawEditBar(g, px + 10, barY, pw - 20, mx, my);
         }
         sendButton.loading = uploading || savingEdit;
         chatField.draw(g, mx, my);
@@ -1439,35 +1669,14 @@ public class SocialScreen extends UiScreen {
         UiRender.alpha = saved;
     }
 
-    /** "Editing message" while editing, otherwise the selected message with copy / edit / delete. */
-    private void drawMessageBar(Gfx g, ChatMessage selected, int x, int y, int w, int mx, int my) {
-        int h = MESSAGE_BAR_H - 2;
-        UiRender.card(g, x, y, w, h, 3, Theme.SURFACE, editingMessage != null ? Theme.ACCENT_DIM : Theme.BORDER);
-        int bx = x + w - 2;
-        boolean editing = editingMessage != null;
-        bx = barButton(g, "bar:close", null, Icon.CLOSE, Theme.TEXT_SECONDARY, bx, y + 2, mx, my,
-                trs(editing ? "chat.cancel_edit" : "chat.deselect"), () -> {
-                    if (editingMessage != null) stopEditing();
-                    else selectedMessageId = null;
-                });
-        if (editing) {
-            Icon.PENCIL.draw(g, x + 6, y + 4, 1, Theme.ACCENT_HOVER);
-            String label = UiRender.ellipsize(this.font, trs("chat.editing"), bx - x - 22);
-            UiRender.text(g, this.font, label, x + 17, y + 4, Theme.TEXT_SECONDARY);
-            return;
-        }
-        if (canEdit(selected)) {
-            bx = barButton(g, "bar:delete", trs("chat.delete"), Icon.TRASH, Theme.DANGER_HOVER, bx - 2, y + 2, mx, my,
-                    null, () -> confirmDelete(selected));
-            bx = barButton(g, "bar:edit", trs("chat.edit"), Icon.PENCIL, Theme.TEXT, bx - 2, y + 2, mx, my,
-                    null, () -> startEditing(selected));
-        }
-        if (!selected.text().isBlank()) {
-            bx = barButton(g, "bar:copy", trs("chat.copy_short"), Icon.COPY, Theme.TEXT, bx - 2, y + 2, mx, my,
-                    null, () -> copyToClipboard(selected.text()));
-        }
-        String preview = selected.previewText().replace('\n', ' ');
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, preview, bx - x - 12), x + 6, y + 4, Theme.TEXT_MUTED);
+    /** "Editing message · Esc to cancel" above the composer while an own message is edited. */
+    private void drawEditBar(Gfx g, int x, int y, int w, int mx, int my) {
+        UiRender.card(g, x, y, w, MESSAGE_BAR_H - 2, 3, Theme.SURFACE, Theme.ACCENT_DIM);
+        int bx = barButton(g, "bar:close", null, Icon.CLOSE, Theme.TEXT_SECONDARY, x + w - 2, y + 2, mx, my,
+                trs("chat.cancel_edit"), this::stopEditing);
+        Icon.PENCIL.draw(g, x + 6, y + 4, 1, Theme.ACCENT_HOVER);
+        String label = UiRender.ellipsize(this.font, trs("chat.editing"), bx - x - 22);
+        UiRender.text(g, this.font, label, x + 17, y + 4, Theme.TEXT_SECONDARY);
     }
 
     /** Small button of the message bar, right-aligned at {@code right}; returns its left edge. */
@@ -1571,7 +1780,8 @@ public class SocialScreen extends UiScreen {
      */
     private record ChatItem(int y, int h, String day, ChatMessage message, List<FormattedCharSequence> lines,
                             int bubbleW, int bubbleH, int textTop, ImageBox images, boolean showMeta,
-                            LinkPreviews.Preview preview, int cardTop, int cardW, int cardH) {
+                            LinkPreviews.Preview preview, int cardTop, int cardW, int cardH,
+                            int[] lineStarts, int[] lineEnds, List<LinkPreviews.Link> links) {
     }
 
     /** Wrapped title and description of a link preview card. */
@@ -1625,7 +1835,7 @@ public class SocialScreen extends UiScreen {
                 String label = day.equals(today) ? trs("chat.today")
                         : day.equals(today.minusDays(1)) ? trs("chat.yesterday")
                         : day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM));
-                items.add(new ChatItem(y, 14, label, null, null, 0, 0, 0, null, false, null, 0, 0, 0));
+                items.add(new ChatItem(y, 14, label, null, null, 0, 0, 0, null, false, null, 0, 0, 0, null, null, null));
                 y += 18;
                 previous = null;
                 previousDay = day;
@@ -1636,10 +1846,21 @@ public class SocialScreen extends UiScreen {
 
             boolean hasText = !message.text().isBlank() || message.deleted();
             List<LinkPreviews.Link> links = message.deleted() ? List.of() : LinkPreviews.find(message.text());
-            Component body = message.deleted()
-                    ? Component.literal(trs("chat.deleted")).withStyle(st -> st.withItalic(true))
-                    : linkified(message.text(), links, message.outgoing());
-            List<FormattedCharSequence> lines = hasText ? this.font.split(body, maxBubble - 12) : List.of();
+            List<FormattedCharSequence> lines = new ArrayList<>();
+            int[] lineStarts = null, lineEnds = null;
+            if (message.deleted()) {
+                lines.addAll(this.font.split(Component.literal(trs("chat.deleted")).withStyle(st -> st.withItalic(true)), maxBubble - 12));
+            } else if (hasText) {
+                // Own wrapping, so every line knows which part of the text it shows (needed for selecting).
+                List<int[]> spans = wrap(message.text(), maxBubble - 12);
+                lineStarts = new int[spans.size()];
+                lineEnds = new int[spans.size()];
+                for (int l = 0; l < spans.size(); l++) {
+                    lineStarts[l] = spans.get(l)[0];
+                    lineEnds[l] = spans.get(l)[1];
+                    lines.add(lineText(message.text(), lineStarts[l], lineEnds[l], links, message.outgoing()));
+                }
+            }
             int textW = 0;
             for (FormattedCharSequence line : lines) textW = Math.max(textW, this.font.width(line));
             ImageBox images = imageBox(message.images(), maxBubble - 6);
@@ -1674,7 +1895,7 @@ public class SocialScreen extends UiScreen {
             boolean showMeta = lastOfGroup || message.edited();
             int h = bubbleH + (showMeta ? 11 : 0);
             items.add(new ChatItem(y, h, null, message, lines, bubbleW, bubbleH, textTop, images, showMeta,
-                    preview, cardTop, cardW, cardH));
+                    preview, cardTop, cardW, cardH, lineStarts, lineEnds, links));
             y += h;
             previous = message;
         }
@@ -1698,31 +1919,39 @@ public class SocialScreen extends UiScreen {
         int bg = message.state() == ChatMessage.State.FAILED ? Theme.withAlpha(Theme.DANGER, 0x80) : (out ? Theme.BUBBLE_OUT : Theme.BUBBLE_IN);
         boolean hasText = !item.lines().isEmpty();
         boolean deleted = message.deleted();
-        boolean selected = message.id().equals(selectedMessageId)
-                || (editingMessage != null && editingMessage.id().equals(message.id()));
+        boolean editing = editingMessage != null && editingMessage.id().equals(message.id());
         boolean hovered = inChat && !deleted && UiRender.inside(mx, my, bx, y, item.bubbleW(), bubbleH);
-        if (hovered || selected) bg = Theme.mix(bg, 0xFFFFFFFF, selected ? 0.10F : 0.05F);
+        if (editing) bg = Theme.mix(bg, 0xFFFFFFFF, 0.10F);
         if (deleted) UiRender.roundBorder(g, bx, y, item.bubbleW(), bubbleH, 5, Theme.BORDER_STRONG);
         else if (hasText) UiRender.roundRect(g, bx, y, item.bubbleW(), bubbleH, 5, bg);
+        TextBox textBox = item.lineStarts() != null ? new TextBox(item, bx, y) : null;
+        if (textBox != null) textBoxes.put(message.id(), textBox);
         if (!deleted) {
-            // Registered before the images, so clicks on an image still open the viewer.
-            hits.add(bx, y, item.bubbleW(), bubbleH, (cx, cy) -> {
-                String link = linkAt(item, bx, y, cx, cy);
-                if (link != null) openLink(link);
-                else toggleSelection(message);
-            }, (cx, cy) -> {
+            // Registered before the images, so clicks on an image still open the viewer. A left press on
+            // the text never gets here: it starts a text selection first.
+            hits.add(bx, y, item.bubbleW(), bubbleH, null, (cx, cy) -> {
                 ContextMenu menu = new ContextMenu();
-                String link = linkAt(item, bx, y, cx, cy);
+                String link = textBox == null ? null : linkAt(textBox, cx, cy);
                 if (link != null) addLinkActions(menu, link, true);
                 addMessageActions(menu, message, true);
                 openContextMenu(menu, cx, cy);
             });
+        }
+        // Edit and delete appear beside an own message while the mouse is over it.
+        if (out && canEdit(message) && editingMessage == null && inChat
+                && UiRender.inside(mx, my, bx - 32, y, item.bubbleW() + 32, bubbleH)) {
+            int by = y + Math.min(2, Math.max(0, (bubbleH - 12) / 2));
+            int left2 = barButton(g, "msg:delete", null, Icon.TRASH, Theme.DANGER_HOVER, bx - 3, by, mx, my,
+                    trs("chat.delete"), () -> confirmDelete(message));
+            barButton(g, "msg:edit", null, Icon.PENCIL, Theme.TEXT_SECONDARY, left2 - 2, by, mx, my,
+                    trs("chat.edit"), () -> startEditing(message));
         }
         if (item.images() != null) {
             // Inside a text bubble the images sit on the bubble color, alone on the window background.
             int ix = hasText ? (out ? bx + item.bubbleW() - 3 - item.images().w() : bx + 3) : bx;
             drawMessageImages(g, message, item.images(), ix, hasText ? y + 3 : y, hasText ? bg : Theme.WINDOW, inChat, mx, my);
         }
+        drawSelection(g, item, bx, y, out);
         int ty = y + item.textTop() + 4;
         for (FormattedCharSequence line : item.lines()) {
             UiRender.text(g, this.font, line, bx + 6, ty, deleted ? Theme.TEXT_MUTED : out ? Theme.TEXT_ON_ACCENT : Theme.TEXT);
@@ -1737,59 +1966,17 @@ public class SocialScreen extends UiScreen {
             if (out) UiRender.textRight(g, this.font, meta, right - 2, y + bubbleH + 2, color);
             else UiRender.text(g, this.font, meta, bx + 2, y + bubbleH + 2, color);
         }
-        if (hovered) {
-            String link = linkAt(item, bx, y, mx, my);
+        if (hovered && textBox != null && !selecting) {
+            String link = linkAt(textBox, mx, my);
             if (link != null) showTooltip(link);
         }
         if (item.preview() != null) {
             drawLinkCard(g, item.preview(), bx + 3, y + item.cardTop(), item.cardW(), item.cardH(), out, bg, inChat, mx, my);
         }
-        if (selected) UiRender.roundBorder(g, bx - 1, y - 1, item.bubbleW() + 2, bubbleH + 2, 6, Theme.ACCENT);
+        if (editing) UiRender.roundBorder(g, bx - 1, y - 1, item.bubbleW() + 2, bubbleH + 2, 6, Theme.ACCENT);
     }
 
     // --- Links ---
-
-    /** The text with every link underlined and tinted; the url rides along as the style's insertion. */
-    private static Component linkified(String text, List<LinkPreviews.Link> links, boolean outgoing) {
-        if (links.isEmpty()) return Component.literal(text);
-        int color = (outgoing ? 0xFFDCE4FF : Theme.ACCENT_HOVER) & 0xFFFFFF;
-        MutableComponent root = Component.empty();
-        int pos = 0;
-        for (LinkPreviews.Link link : links) {
-            if (link.start() > pos) root.append(Component.literal(text.substring(pos, link.start())));
-            root.append(Component.literal(text.substring(link.start(), link.end()))
-                    .withStyle(st -> st.withUnderlined(true).withColor(color).withInsertion(link.url())));
-            pos = link.end();
-        }
-        if (pos < text.length()) root.append(Component.literal(text.substring(pos)));
-        return root;
-    }
-
-    /** Url of the link under ({@code mx}, {@code my}) in the text of a bubble drawn at ({@code bx}, {@code y}). */
-    private String linkAt(ChatItem item, int bx, int y, int mx, int my) {
-        if (item.lines() == null || item.message().deleted()) return null;
-        int top = y + item.textTop() + 4;
-        if (my < top) return null;
-        int index = (my - top) / 10;
-        int dx = mx - (bx + 6);
-        if (index >= item.lines().size() || dx < 0) return null;
-        return insertionAtWidth(item.lines().get(index), dx);
-    }
-
-    /** Insertion of the character under {@code dx} pixels into the line (StringSplitter's helper is gone in newer versions). */
-    private String insertionAtWidth(FormattedCharSequence line, int dx) {
-        String[] found = new String[1];
-        float[] x = {0};
-        line.accept((index, style, codePoint) -> {
-            x[0] += this.font.width(FormattedText.of(new String(Character.toChars(codePoint)), style));
-            if (x[0] > dx) {
-                found[0] = style.getInsertion();
-                return false;
-            }
-            return true;
-        });
-        return found[0];
-    }
 
     private void openLink(String url) {
         UiButton.playClick();
@@ -1907,11 +2094,24 @@ public class SocialScreen extends UiScreen {
             stopEditing();
             return true;
         }
-        if (selectedMessageId != null) {
-            selectedMessageId = null;
+        if (selMessageId != null) {
+            clearTextSelection();
             return true;
         }
         return false;
+    }
+
+    /** Ctrl+C copies selected message text (the fields copy their own selection while focused). */
+    @Override
+    protected boolean onCopy() {
+        if (chatField.isFocused() || searchField.isFocused() || selMessageId == null) return false;
+        UserDto friend = selectedFriend();
+        if (friend == null) return false;
+        ChatMessage message = findMessage(chat().history(friend.id()), selMessageId);
+        String text = message == null ? null : selectedText(message);
+        if (text == null) return false;
+        copyToClipboard(text);
+        return true;
     }
 
     @Override
@@ -1950,20 +2150,37 @@ public class SocialScreen extends UiScreen {
                 if (b.click(mx, my)) return true;
             }
             if (clickField(searchField, mx, my) || clickField(chatField, mx, my)) return true;
+            if (beginTextSelection(mx, my)) return true;
+            // Any other left click ends a text selection.
+            clearTextSelection();
         }
-        boolean handled = hits.click(mx, my, button);
-        // A click into the empty part of the chat drops the message selection.
-        if (!handled && button == 0 && chatScroll.contains(mx, my)) selectedMessageId = null;
-        return handled;
+        return hits.click(mx, my, button);
     }
 
     @Override
     protected boolean onMouseDragged(double mx, double my, int button) {
+        if (selecting && button == 0) {
+            TextBox box = textBoxes.get(selMessageId);
+            if (box != null) {
+                selFocus = offsetAt(box, mx, my);
+                if (selFocus != selAnchor) pressLink = null;
+            }
+            return true;
+        }
         return listScroll.mouseDragged(my) || chatScroll.mouseDragged(my);
     }
 
     @Override
     protected void onMouseReleased(double mx, double my, int button) {
+        if (selecting && button == 0) {
+            selecting = false;
+            String link = pressLink;
+            pressLink = null;
+            if (selAnchor == selFocus) {
+                selMessageId = null;
+                if (link != null) openLink(link);
+            }
+        }
         listScroll.mouseReleased();
         chatScroll.mouseReleased();
     }
@@ -2000,13 +2217,6 @@ public class SocialScreen extends UiScreen {
                 }
             }
             return false;
-        }
-        if (key == InputConstants.KEY_DELETE && !chatField.isFocused() && !searchField.isFocused()) {
-            ChatMessage selected = findMessage(chat().history(friend.id()), selectedMessageId);
-            if (canEdit(selected)) {
-                confirmDelete(selected);
-                return true;
-            }
         }
         return false;
     }

@@ -88,6 +88,11 @@ public abstract class UiScreen extends Screen {
         return false;
     }
 
+    /** Ctrl+C (Cmd+C on macOS) without an overlay; return true to stop the focused field from copying its own text. */
+    protected boolean onCopy() {
+        return false;
+    }
+
     /** Escape without dialog or context menu; return true when a screen specific overlay was closed instead of the screen. */
     protected boolean onEscape() {
         return false;
@@ -303,7 +308,7 @@ public abstract class UiScreen extends Screen {
         return onScroll(mx, my, amount);
     }
 
-    private boolean handleKey(int key, boolean paste) {
+    private boolean handleKey(int key, boolean paste, boolean copy) {
         if (key == InputConstants.KEY_ESCAPE) {
             if (dialog != null && !dialog.isClosed()) {
                 dialog.close();
@@ -319,6 +324,7 @@ public abstract class UiScreen extends Screen {
             return true;
         }
         if (paste && onPaste()) return true;
+        if (copy && onCopy()) return true;
         return onKey(key);
     }
 
@@ -341,7 +347,7 @@ public abstract class UiScreen extends Screen {
 
     @Override
     public boolean keyPressed(final KeyEvent event) {
-        return handleKey(event.key(), event.isPaste()) || super.keyPressed(event);
+        return handleKey(event.key(), event.isPaste(), event.isCopy()) || super.keyPressed(event);
     }
     //?} else {
     /*@Override
@@ -362,7 +368,7 @@ public abstract class UiScreen extends Screen {
 
     @Override
     public boolean keyPressed(final int keyCode, final int scanCode, final int modifiers) {
-        return handleKey(keyCode, Screen.isPaste(keyCode)) || super.keyPressed(keyCode, scanCode, modifiers);
+        return handleKey(keyCode, Screen.isPaste(keyCode), Screen.isCopy(keyCode)) || super.keyPressed(keyCode, scanCode, modifiers);
     }
     *///?}
 
