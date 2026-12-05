@@ -25,6 +25,7 @@ import net.minecraft.world.entity.player.PlayerSkin;
 import net.minecraft.resources.Identifier;
 *///?}
 
+import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
 import java.net.URI;
@@ -37,6 +38,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -243,9 +245,9 @@ public class SkinManager {
 
     private static Property texturesOf(GameProfile profile) {
         //? if >=1.21.9 {
-        java.util.Collection<Property> values = profile.properties().get("textures");
+        Collection<Property> values = profile.properties().get("textures");
         //?} else {
-        /*java.util.Collection<Property> values = profile.getProperties().get("textures");
+        /*Collection<Property> values = profile.getProperties().get("textures");
         *///?}
         return values.isEmpty() ? null : values.iterator().next();
     }
@@ -523,7 +525,7 @@ public class SkinManager {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             throw new IllegalStateException(e);
         }
     }

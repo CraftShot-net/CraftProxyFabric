@@ -3,6 +3,7 @@ package net.craftproxy.mod.client.utils;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.minecraft.client.Minecraft;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
@@ -109,7 +110,7 @@ public final class DesktopNotifications {
             } else if (process.exitValue() != 0) {
                 System.out.println("[CraftProxy] Desktop notification failed (exit " + process.exitValue() + ")");
             }
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             // Tool not installed (e.g. no notify-send): stop trying for this session.
             broken = true;
             System.out.println("[CraftProxy] Desktop notifications unavailable: " + e.getMessage());

@@ -84,7 +84,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntSupplier;
 
 public class MCTunnelClient implements ClientModInitializer {
@@ -572,11 +574,11 @@ public class MCTunnelClient implements ClientModInitializer {
     private static final int[] LOGIN_RETRY_DELAYS = {5, 15, 30, 60};
 
     /** Counts login runs; a newer run (account switch, re-login) makes pending retries of older ones stop. */
-    private static final java.util.concurrent.atomic.AtomicInteger loginGeneration = new java.util.concurrent.atomic.AtomicInteger();
+    private static final AtomicInteger loginGeneration = new AtomicInteger();
 
     private static volatile boolean clientStopping = false;
 
-    private static final java.util.concurrent.ScheduledExecutorService LOGIN_RETRY =
+    private static final ScheduledExecutorService LOGIN_RETRY =
             Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "CraftProxy-LoginRetry");
                 t.setDaemon(true);

@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
@@ -439,7 +440,7 @@ public class FriendManager {
 
     /** CraftProxy badge: whether other CraftProxy players may see it next to this player's name. */
     private static Object presenceBody(String state) {
-        return java.util.Map.of("badge", !"offline".equals(state) && ModBadgeManager.showsOwnBadge());
+        return Map.of("badge", !"offline".equals(state) && ModBadgeManager.showsOwnBadge());
     }
 
     /** Completes with whether CraftShot accepted the update; the CraftProxy call is best effort. */

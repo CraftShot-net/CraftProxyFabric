@@ -1,5 +1,6 @@
 package net.craftproxy.mod.client.compat;
 
+import com.mojang.authlib.GameProfile;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.toasts.Toast;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
@@ -16,6 +17,7 @@ import net.minecraft.server.MinecraftServer;
 //?}
 
 import java.net.URI;
+import java.util.UUID;
 
 /**
  * Small helpers for Minecraft APIs that moved or changed shape between the supported versions.
@@ -121,7 +123,7 @@ public final class ClientCompat {
         *///?}
     }
 
-    public static java.util.UUID profileId(com.mojang.authlib.GameProfile profile) {
+    public static UUID profileId(GameProfile profile) {
         //? if >=1.21.9 {
         return profile.id();
         //?} else {

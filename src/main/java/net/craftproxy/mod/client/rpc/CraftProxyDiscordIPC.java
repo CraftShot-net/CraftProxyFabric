@@ -1,6 +1,7 @@
 package net.craftproxy.mod.client.rpc;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -183,7 +184,7 @@ public class CraftProxyDiscordIPC {
             return; // e.g. PING/PONG frames with no meaningful body
         }
 
-        com.google.gson.JsonElement parsed = JsonParser.parseString(json);
+        JsonElement parsed = JsonParser.parseString(json);
         if (!parsed.isJsonObject()) {
             return; // e.g. a literal "null" body - nothing to act on
         }

@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
@@ -47,7 +48,7 @@ public class TunnelClient {
     private volatile boolean intentionalDisconnect = false;
     private Consumer<String> onReadyCallback;
     /** One-shot callbacks for the next hostname; called with {@code null} when the tunnel fails or stops first. */
-    private final List<Consumer<String>> pendingReady = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<Consumer<String>> pendingReady = new CopyOnWriteArrayList<>();
     /** How long to wait for the challenge; tunnel servers before the update send none. */
     private static final long CHALLENGE_WAIT_SECONDS = 3;
     /** Failed logins (Mojang join or server check) in a row before the tunnel gives up. */
@@ -395,7 +396,7 @@ public class TunnelClient {
                 local.connect("127.0.0.1", localPort).addListener((ChannelFuture f) -> {
                     ctx.executor().execute(() -> {
                         if (f.isSuccess()) {
-                            io.netty.channel.Channel localChannel = f.channel();
+                            Channel localChannel = f.channel();
                             Channel control = controlChannel;
                             if (control != null) control.writeAndFlush("READY " + sessionId + "\n");
                             ctx.pipeline().addLast(new RelayHandler(localChannel));
