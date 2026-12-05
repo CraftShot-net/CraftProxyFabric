@@ -21,7 +21,11 @@ import java.util.function.Consumer;
  */
 public final class WorldInvites {
     private static final long INVITE_COOLDOWN_MS = 2000L;
+    /** Longest wait for the tunnel login before an invite counts as failed and may be sent again. */
+    private static final long PENDING_TIMEOUT_MS = 30_000L;
     private static final Map<String, Long> inviteCooldowns = new ConcurrentHashMap<>();
+    /** Invites still waiting for the tunnel or the backend, by friend: the button stays locked meanwhile. */
+    private static final Map<String, Long> pendingInvites = new ConcurrentHashMap<>();
 
     private WorldInvites() {
     }
@@ -31,6 +35,8 @@ public final class WorldInvites {
     }
 
     public static boolean isOnCooldown(String friendName) {
+        Long pendingSince = pendingInvites.get(friendName);
+        if (pendingSince != null && System.currentTimeMillis() - pendingSince < PENDING_TIMEOUT_MS) return true;
         Long startedAt = inviteCooldowns.get(friendName);
         return startedAt != null && System.currentTimeMillis() - startedAt < INVITE_COOLDOWN_MS;
     }
@@ -50,7 +56,15 @@ public final class WorldInvites {
             return;
         }
 
-        inviteCooldowns.put(friendName, System.currentTimeMillis());
+        if (isOnCooldown(friendName)) {
+            return;
+        }
+        pendingInvites.put(friendName, System.currentTimeMillis());
+        Consumer<Boolean> done = success -> {
+            pendingInvites.remove(friendName);
+            inviteCooldowns.put(friendName, System.currentTimeMillis());
+            onResult.accept(success);
+        };
         if (mc.player != null) {
             mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.5f, 1.2f);
         }
@@ -61,10 +75,17 @@ public final class WorldInvites {
             ClientCompat.publishLan(mc.getSingleplayerServer());
         }
 
-        if (MCTunnelClient.getInstance().getTunnelClient().isConnected()) {
-            executeApiInvite(friendName, friendUuid, worldName, MCTunnelClient.getInstance().getTunnelClient().getHostname(), onResult);
+        // The invite needs the tunnel's hostname. A tunnel that is still logging in is waited for,
+        // not restarted: restarting would drop whatever was already waiting on it.
+        Consumer<String> send = hostname -> {
+            if (hostname == null) done.accept(false);
+            else executeApiInvite(friendName, friendUuid, worldName, hostname, done);
+        };
+        var tunnel = MCTunnelClient.getInstance().getTunnelClient();
+        if (tunnel.isReady() || tunnel.isStarting()) {
+            tunnel.whenReady(send);
         } else {
-            TunnelManager.host(mc, MCTunnelClient.getInstance().getTunnelClient(), hostname -> executeApiInvite(friendName, friendUuid, worldName, hostname, onResult));
+            TunnelManager.host(mc, tunnel, send);
         }
     }
 

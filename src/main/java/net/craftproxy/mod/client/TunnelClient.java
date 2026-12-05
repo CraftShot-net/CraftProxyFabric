@@ -46,6 +46,8 @@ public class TunnelClient {
     private volatile boolean connected = false;
     private volatile boolean intentionalDisconnect = false;
     private Consumer<String> onReadyCallback;
+    /** One-shot callbacks for the next hostname; called with {@code null} when the tunnel fails or stops first. */
+    private final List<Consumer<String>> pendingReady = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** How long to wait for the challenge; tunnel servers before the update send none. */
     private static final long CHALLENGE_WAIT_SECONDS = 3;
     private static final String prefix = "§7(§6CraftProxy§7) ";
@@ -119,6 +121,7 @@ public class TunnelClient {
     }
 
     public void disconnect() {
+        failPending();
         intentionalDisconnect = true;
         connected = false;
         assignedHostname = null;
@@ -135,6 +138,49 @@ public class TunnelClient {
 
     public boolean isConnected() {
         return connected;
+    }
+
+    /** Logged in at the tunnel server and a hostname to share is known. */
+    public boolean isReady() {
+        return connected && assignedHostname != null;
+    }
+
+    /** A tunnel was started and is still connecting or logging in (or ready). */
+    public boolean isStarting() {
+        return group != null && !intentionalDisconnect;
+    }
+
+    /**
+     * Runs {@code callback} once with the hostname: right away when the tunnel is ready, otherwise as soon
+     * as the running login finishes. It gets {@code null} if the tunnel fails or is stopped before that.
+     */
+    public void whenReady(Consumer<String> callback) {
+        String hostname = assignedHostname;
+        if (connected && hostname != null) {
+            callback.accept(hostname);
+            return;
+        }
+        pendingReady.add(callback);
+        // The hostname may have arrived between the check above and adding the callback.
+        String arrived = assignedHostname;
+        if (connected && arrived != null && pendingReady.remove(callback)) {
+            callback.accept(arrived);
+        }
+    }
+
+    private void completePending(String hostname) {
+        for (Consumer<String> callback : pendingReady) {
+            pendingReady.remove(callback);
+            try {
+                callback.accept(hostname);
+            } catch (Exception e) {
+                System.err.println("[CraftProxy] Tunnel ready callback failed: " + e);
+            }
+        }
+    }
+
+    private void failPending() {
+        completePending(null);
     }
 
     private class ControlHandler extends SimpleChannelInboundHandler<String> {
@@ -173,6 +219,7 @@ public class TunnelClient {
             } else if (msg.startsWith("OK ")) {
                 assignedHostname = msg.substring(3);
                 if (onReadyCallback != null) onReadyCallback.accept(assignedHostname);
+                completePending(assignedHostname);
 
             } else if (msg.startsWith("INCOMING ")) {
                 String[] parts = msg.split(" ");
@@ -203,6 +250,7 @@ public class TunnelClient {
             } else if (msg.startsWith("ERROR ")) {
                 intentionalDisconnect = true;
                 connected = false;
+                failPending();
                 String errorMsg = msg.substring(6);
                 Minecraft mc = Minecraft.getInstance();
                 mc.execute(() -> {
