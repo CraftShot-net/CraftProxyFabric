@@ -474,6 +474,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
             }
             if (isVisible(friendId)) {
                 sendReadReceipt(conversation);
+                ChatNotifications.showWhileAway(toChatMessage(message, friendId));
             } else {
                 if (countUnread) {
                     conversation.unread.incrementAndGet();

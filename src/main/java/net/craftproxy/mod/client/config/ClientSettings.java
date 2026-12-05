@@ -36,6 +36,7 @@ public final class ClientSettings {
         // Notifications
         MESSAGE_TOASTS("message_toasts", true),
         WORLD_INVITE_TOASTS("world_invite_toasts", true),
+        DESKTOP_NOTIFICATIONS("desktop_notifications", true),
         // Cosmetics
         SHOW_OWN_CAPE("show_own_cape", true),
         SHOW_OTHER_CAPES("show_other_capes", true),

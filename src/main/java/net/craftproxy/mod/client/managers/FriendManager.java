@@ -1,5 +1,7 @@
 package net.craftproxy.mod.client.managers;
 
+import net.craftproxy.mod.client.utils.DesktopNotifications;
+import net.minecraft.client.resources.language.I18n;
 import net.craftproxy.mod.client.MCTunnelClient;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.gui.WorldInviteToast;
@@ -294,6 +296,8 @@ public class FriendManager {
     }
 
     private void showWorldInviteToast(WorldInviteDto invite) {
+        DesktopNotifications.notifyIfAway("invite:" + worldInviteKey(invite),
+                I18n.get("notification.craftproxy.world_invite.title", invite.hostName()), invite.worldName());
         if (!ClientSettings.get(ClientSettings.Toggle.WORLD_INVITE_TOASTS)) return;
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.execute(() -> WorldInviteToast.show(
