@@ -35,7 +35,7 @@ public class SettingsScreen extends UiScreen {
         PRIVACY("privacy", Icon.LOCK, Toggle.APPEAR_OFFLINE, Toggle.SHOW_MY_BADGE, Toggle.DISCORD_PRESENCE, Toggle.DISCORD_SHOW_SERVER, Toggle.WORLD_GROUPS),
         NOTIFICATIONS("notifications", Icon.BELL, Toggle.MESSAGE_TOASTS, Toggle.WORLD_INVITE_TOASTS, Toggle.DESKTOP_NOTIFICATIONS, Toggle.TASKBAR_BADGE),
         COSMETICS("cosmetics", Icon.CAPE, Toggle.SHOW_OWN_CAPE, Toggle.SHOW_OWN_NAMETAG, Toggle.SHOW_OTHER_CAPES, Toggle.SHOW_OTHER_BADGES),
-        SCREENSHOTS("screenshots", Icon.IMAGE, Toggle.SCREENSHOT_UPLOAD),
+        SCREENSHOTS("screenshots", Icon.CAMERA, Toggle.SCREENSHOT_MANAGER_LINK, Toggle.SCREENSHOT_UPLOAD),
         INTERFACE("interface", Icon.GRID, Toggle.MENU_BUTTONS, Toggle.COMPACT_MENU_BUTTONS);
 
         final String key;

@@ -22,6 +22,28 @@ public final class Textures {
         Minecraft.getInstance().getTextureManager().register(id, texture);
     }
 
+    /**
+     * Copies ARGB pixels (row by row, like {@code BufferedImage.getRGB}) into a new image.
+     * Safe off the render thread; the caller owns the result.
+     */
+    public static NativeImage fromArgb(int[] argb, int width, int height) {
+        NativeImage image = new NativeImage(width, height, false);
+        for (int y = 0; y < height; y++) {
+            int row = y * width;
+            for (int x = 0; x < width; x++) {
+                int c = argb[row + x];
+                // NativeImage stores ABGR: swap red and blue.
+                int abgr = (c & 0xFF00FF00) | ((c >> 16) & 0xFF) | ((c & 0xFF) << 16);
+                //? if >=1.21.3 {
+                image.setPixelABGR(x, y, abgr);
+                //?} else {
+                /*image.setPixelRGBA(x, y, abgr);
+                *///?}
+            }
+        }
+        return image;
+    }
+
     /** Frees the GPU texture and its pixels. */
     public static void release(Identifier id) {
         Minecraft.getInstance().getTextureManager().release(id);

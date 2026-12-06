@@ -12,6 +12,7 @@ import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.ClientSettings.Toggle;
 import net.craftproxy.mod.client.config.Endpoints;
 import net.craftproxy.mod.client.images.ImageCodec;
+import net.craftproxy.mod.client.screens.ScreenshotsScreen;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.loader.api.FabricLoader;
@@ -34,15 +35,19 @@ import java.nio.file.Files;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Screenshot upload to CraftShot, ported from the CraftShot mod: the "Saved screenshot" chat message
  * gets an [Upload] link, a click uploads the file to CraftShot's {@code /v2/upload} with the CraftShot
  * token CraftProxy already holds, then shows the link and opens the post in the browser.
+ * <p>
+ * The screenshot manager ({@link ScreenshotsScreen}) uploads through {@link #upload(File, Consumer, Consumer)}.
  * <p>
  * Unlike the CraftShot mod the link carries no file path: only screenshots this client just saved are
  * registered under a short id, so a crafted chat message from a server cannot upload other files.
@@ -67,8 +72,6 @@ public final class ScreenshotUploads {
 
     private static final class Entry {
         final File file;
-        volatile boolean uploading;
-        volatile String url;
 
         Entry(File file) {
             this.file = file;
@@ -87,8 +90,13 @@ public final class ScreenshotUploads {
         return ClientSettings.get(Toggle.SCREENSHOT_UPLOAD) && !craftShotModInstalled();
     }
 
+    /** Whether the "Saved screenshot" message gets any link; with none, the vanilla message is kept as is. */
+    public static boolean decorates() {
+        return enabled() || ClientSettings.get(Toggle.SCREENSHOT_MANAGER_LINK);
+    }
+
     /**
-     * Appends the upload link to vanilla's "Saved screenshot as ..." message; any other message
+     * Appends the manager and upload links to vanilla's "Saved screenshot as ..." message; any other message
      * (e.g. "Couldn't save screenshot") is returned unchanged. Runs on the screenshot IO thread.
      */
     public static Component decorate(Component message) {
@@ -106,10 +114,18 @@ public final class ScreenshotUploads {
             }
 
             int id = register(file);
-            MutableComponent link = tr("screenshot.upload").withStyle(style -> ClientCompat.runOnClick(
-                    style.withColor(ChatFormatting.AQUA), "/craftproxy upload " + id,
-                    tr("screenshot.upload.hover").withStyle(ChatFormatting.YELLOW)));
-            return message.copy().append(Component.literal(" ")).append(link);
+            MutableComponent result = message.copy();
+            if (ClientSettings.get(Toggle.SCREENSHOT_MANAGER_LINK)) {
+                result.append(Component.literal(" ")).append(tr("screenshot.view").withStyle(style -> ClientCompat.runOnClick(
+                        style.withColor(ChatFormatting.GREEN), "/craftproxy view " + id,
+                        tr("screenshot.view.hover").withStyle(ChatFormatting.YELLOW))));
+            }
+            if (enabled()) {
+                result.append(Component.literal(" ")).append(tr("screenshot.upload").withStyle(style -> ClientCompat.runOnClick(
+                        style.withColor(ChatFormatting.AQUA), "/craftproxy upload " + id,
+                        tr("screenshot.upload.hover").withStyle(ChatFormatting.YELLOW))));
+            }
+            return result;
         } catch (Exception e) {
             System.err.println("[CraftProxy] Could not offer the screenshot upload: " + e.getMessage());
             return message;
@@ -127,67 +143,147 @@ public final class ScreenshotUploads {
         return id;
     }
 
-    /** {@code /craftproxy upload <id>}: run by the chat link, not meant to be typed. */
+    /**
+     * {@code /craftproxy upload <id>} and {@code /craftproxy view <id>}: run by the chat links, not
+     * meant to be typed. {@code /craftproxy screenshots} opens the screenshot manager.
+     */
     public static void registerCommand(CommandDispatcher<FabricClientCommandSource> dispatcher) {
         //? if >=26.1 {
         dispatcher.register(ClientCommands.literal("craftproxy")
                 .then(ClientCommands.literal("upload")
                         .then(ClientCommands.argument("id", IntegerArgumentType.integer(1))
+                                .executes(ctx -> upload(IntegerArgumentType.getInteger(ctx, "id")))))
+                .then(ClientCommands.literal("view")
+                        .then(ClientCommands.argument("id", IntegerArgumentType.integer(1))
+                                .executes(ctx -> view(IntegerArgumentType.getInteger(ctx, "id")))))
+                .then(ClientCommands.literal("screenshots").executes(ctx -> view(0))));
         //?} else {
         /*dispatcher.register(ClientCommandManager.literal("craftproxy")
                 .then(ClientCommandManager.literal("upload")
                         .then(ClientCommandManager.argument("id", IntegerArgumentType.integer(1))
+                                .executes(ctx -> upload(IntegerArgumentType.getInteger(ctx, "id")))))
+                .then(ClientCommandManager.literal("view")
+                        .then(ClientCommandManager.argument("id", IntegerArgumentType.integer(1))
+                                .executes(ctx -> view(IntegerArgumentType.getInteger(ctx, "id")))))
+                .then(ClientCommandManager.literal("screenshots").executes(ctx -> view(0))));
         *///?}
-                                .executes(ctx -> upload(IntegerArgumentType.getInteger(ctx, "id"))))));
+    }
+
+    /** Opens the manager, on the screenshot of link {@code id} if it still exists (0: the gallery). */
+    private static int view(int id) {
+        Entry entry = id > 0 ? PENDING.get(id) : null;
+        File file = entry != null ? entry.file : null;
+        if (id > 0 && (file == null || !file.isFile())) {
+            ClientCompat.chat(tr("screenshot.missing_view").withStyle(ChatFormatting.RED));
+            return 0;
+        }
+        // The chat screen closes after running the command; open the manager on the next tick.
+        MCTunnelClient.runNextTick(() -> ScreenshotsScreen.open(null, file));
+        return 1;
     }
 
     private static int upload(int id) {
-        if (!enabled()) {
-            // Switched off after the link was shown: no upload, no request.
-            ClientCompat.chat(prefixed(tr("screenshot.disabled").withStyle(ChatFormatting.RED)));
-            return 0;
-        }
         Entry entry = PENDING.get(id);
         if (entry == null || !entry.file.isFile()) {
-            ClientCompat.chat(prefixed(tr("screenshot.missing").withStyle(ChatFormatting.RED)));
+            if (!enabled()) {
+                // Switched off after the link was shown: no upload, no request.
+                ClientCompat.chat(prefixed(tr("screenshot.disabled").withStyle(ChatFormatting.RED)));
+            } else {
+                ClientCompat.chat(prefixed(tr("screenshot.missing").withStyle(ChatFormatting.RED)));
+            }
             return 0;
         }
-        if (entry.url != null) {
-            showResult(entry.url);
+        String existing = uploadedUrl(entry.file);
+        if (existing != null) {
+            showResult(existing);
             return 1;
         }
-        if (entry.uploading) {
+        if (isUploading(entry.file)) {
             ClientCompat.chat(prefixed(tr("screenshot.uploading").withStyle(ChatFormatting.GRAY)));
             return 0;
         }
+        boolean started = upload(entry.file, url -> {
+            showResult(url);
+            openPost(url);
+        }, error -> ClientCompat.chat(prefixed(error.copy().withStyle(ChatFormatting.RED))));
+        if (started) ClientCompat.chat(prefixed(tr("screenshot.uploading").withStyle(ChatFormatting.GRAY)));
+        return started ? 1 : 0;
+    }
+
+    /** Uploads already done in this session, by file and content, so a second click only shows the link. */
+    private static final Map<String, String> UPLOADED = new ConcurrentHashMap<>();
+    private static final Set<String> UPLOADING = ConcurrentHashMap.newKeySet();
+
+    private static String fileKey(File file) {
+        return file.getAbsolutePath() + "@" + file.lastModified() + "@" + file.length();
+    }
+
+    /** The CraftShot link of this exact file if it was uploaded in this session, else {@code null}. */
+    public static String uploadedUrl(File file) {
+        return UPLOADED.get(fileKey(file));
+    }
+
+    public static boolean isUploading(File file) {
+        return UPLOADING.contains(fileKey(file));
+    }
+
+    /**
+     * Uploads {@code file} to CraftShot. Exactly one callback runs later on the render thread: with
+     * the post URL, or with a message saying what went wrong (setting off, not signed in, too large,
+     * network). A file already uploaded reports its link right away without a new request.
+     * Returns false when nothing was started (the error callback has run already).
+     */
+    public static boolean upload(File file, Consumer<String> onSuccess, Consumer<Component> onError) {
+        if (!enabled()) {
+            onError.accept(tr(craftShotModInstalled() ? "screenshot.craftshot_mod" : "screenshot.disabled"));
+            return false;
+        }
+        if (!file.isFile()) {
+            onError.accept(tr("screenshot.missing"));
+            return false;
+        }
+        String key = fileKey(file);
+        String done = UPLOADED.get(key);
+        if (done != null) {
+            onSuccess.accept(done);
+            return true;
+        }
         String token = MCTunnelClient.craftshotToken;
         if (token == null) {
-            ClientCompat.chat(prefixed(tr("screenshot.not_signed_in").withStyle(ChatFormatting.RED)));
-            return 0;
+            onError.accept(tr("screenshot.not_signed_in"));
+            return false;
+        }
+        if (!UPLOADING.add(key)) {
+            onError.accept(tr("screenshot.uploading"));
+            return false;
         }
 
         ServerData server = Minecraft.getInstance().getCurrentServer();
         String serverIp = server != null ? server.ip : "Singleplayer";
-        entry.uploading = true;
-        ClientCompat.chat(prefixed(tr("screenshot.uploading").withStyle(ChatFormatting.GRAY)));
         UPLOADER.execute(() -> {
             try {
-                String url = send(entry.file, token, serverIp);
-                entry.url = url;
-                Minecraft.getInstance().execute(() -> showResult(url));
-                // Like the CraftShot mod: opens the post and signs the browser in to the uploader's
-                // CraftShot account; the page removes the parameter from the address again.
-                ClientCompat.openUri(URI.create(url + "?auth=" + token));
+                String url = send(file, token, serverIp);
+                UPLOADED.put(key, url);
+                Minecraft.getInstance().execute(() -> onSuccess.accept(url));
             } catch (Exception e) {
                 System.err.println("[CraftProxy] Screenshot upload failed: " + e.getMessage());
-                String key = e instanceof ChatSendException failure && failure.reason() == ChatSendException.Reason.TOO_LARGE
+                String errorKey = e instanceof ChatSendException failure && failure.reason() == ChatSendException.Reason.TOO_LARGE
                         ? "screenshot.too_large" : "screenshot.failed";
-                Minecraft.getInstance().execute(() -> ClientCompat.chat(prefixed(tr(key).withStyle(ChatFormatting.RED))));
+                Minecraft.getInstance().execute(() -> onError.accept(tr(errorKey)));
             } finally {
-                entry.uploading = false;
+                UPLOADING.remove(key);
             }
         });
-        return 1;
+        return true;
+    }
+
+    /**
+     * Like the CraftShot mod: opens the post and signs the browser in to the uploader's CraftShot
+     * account; the page removes the parameter from the address again.
+     */
+    public static void openPost(String url) {
+        String token = MCTunnelClient.craftshotToken;
+        ClientCompat.openUri(URI.create(token != null ? url + "?auth=" + token : url));
     }
 
     /** Uploads the file and returns the URL of the new post. Runs off the render thread. */

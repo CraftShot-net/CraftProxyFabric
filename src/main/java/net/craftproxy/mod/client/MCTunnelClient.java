@@ -22,6 +22,7 @@ import net.craftproxy.mod.client.managers.TunnelManager;
 import net.craftproxy.mod.client.managers.WardrobeManager;
 import net.craftproxy.mod.client.rpc.DiscordRPCManager;
 import net.craftproxy.mod.client.screens.SettingsScreen;
+import net.craftproxy.mod.client.screens.ScreenshotsScreen;
 import net.craftproxy.mod.client.screens.SocialScreen;
 import net.craftproxy.mod.client.social.WorldGroups;
 import net.craftproxy.mod.client.screens.WardrobeScreen;
@@ -114,6 +115,8 @@ public class MCTunnelClient implements ClientModInitializer {
     private static final KeyMapping openFriendsKey = registerKey(new KeyMapping("key.craftproxy.open_friends", KEYBOARD, InputConstants.KEY_I, CATEGORY));
     private static final KeyMapping openWardrobeKey = registerKey(new KeyMapping("key.craftproxy.open_wardrobe", KEYBOARD, InputConstants.KEY_H, CATEGORY));
     private static final KeyMapping openSettingsKey = registerKey(new KeyMapping("key.craftproxy.open_settings", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
+    // Unbound by default: every F key near F2 is taken by vanilla, and a letter would clash with other mods.
+    private static final KeyMapping openScreenshotsKey = registerKey(new KeyMapping("key.craftproxy.open_screenshots", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
     // Hotkey pressed inside a menu; run on the next tick so the typed character does not reach the new screen.
     private static Runnable pendingHotkeyAction;
 
@@ -164,11 +167,13 @@ public class MCTunnelClient implements ClientModInitializer {
             //? if >=1.21.9 {
             ScreenKeyboardEvents.allowKeyPress(screen).register((s, event) ->
                     !handleMenuHotkey(s, openFriendsKey.matches(event), openWardrobeKey.matches(event))
-                            && !handleSettingsHotkey(s, openSettingsKey.matches(event)));
+                            && !handleSettingsHotkey(s, openSettingsKey.matches(event))
+                            && !handleScreenshotsHotkey(s, openScreenshotsKey.matches(event)));
             //?} else {
             /*ScreenKeyboardEvents.allowKeyPress(screen).register((s, key, scancode, modifiers) ->
                     !handleMenuHotkey(s, openFriendsKey.matches(key, scancode), openWardrobeKey.matches(key, scancode))
-                            && !handleSettingsHotkey(s, openSettingsKey.matches(key, scancode)));
+                            && !handleSettingsHotkey(s, openSettingsKey.matches(key, scancode))
+                            && !handleScreenshotsHotkey(s, openScreenshotsKey.matches(key, scancode)));
             *///?}
         });
 
@@ -198,6 +203,12 @@ public class MCTunnelClient implements ClientModInitializer {
             while (openSettingsKey.consumeClick()) {
                 if (ClientCompat.currentScreen() == null) {
                     SettingsScreen.open();
+                }
+            }
+
+            while (openScreenshotsKey.consumeClick()) {
+                if (ClientCompat.currentScreen() == null) {
+                    ScreenshotsScreen.open(null, null);
                 }
             }
 
@@ -362,6 +373,30 @@ public class MCTunnelClient implements ClientModInitializer {
         return true;
     }
 
+    /** Opens the screenshot manager from any menu, or closes it when it is already open. */
+    private static boolean handleScreenshotsHotkey(Screen screen, boolean screenshots) {
+        if (!screenshots || isTyping(screen)) return false;
+        pendingHotkeyAction = () -> {
+            Screen current = ClientCompat.currentScreen();
+            if (current instanceof ScreenshotsScreen screenshotsScreen) {
+                screenshotsScreen.onClose();
+                return;
+            }
+            if (current instanceof AbstractContainerScreen<?>) {
+                current.onClose();
+                ScreenshotsScreen.open(null, null);
+                return;
+            }
+            ScreenshotsScreen.open(current, null);
+        };
+        return true;
+    }
+
+    /** Runs {@code action} at the end of the next client tick, e.g. to open a screen after the chat closed. */
+    public static void runNextTick(Runnable action) {
+        pendingHotkeyAction = action;
+    }
+
     /** Applies settings that have an effect outside the settings screen right away. */
     private static void onSettingChanged(Toggle toggle) {
         Minecraft mc = Minecraft.getInstance();
@@ -436,6 +471,10 @@ public class MCTunnelClient implements ClientModInitializer {
         return new MenuEntry(tr("open_settings_button"), null, Icon.GEAR, button -> SettingsScreen.open(), false, () -> 0);
     }
 
+    private static MenuEntry screenshotsEntry(Screen screen) {
+        return new MenuEntry(tr("open_screenshots_button"), null, Icon.CAMERA, button -> ScreenshotsScreen.open(screen, null), false, () -> 0);
+    }
+
     private static MenuEntry discordEntry(Screen screen) {
         //? if >=1.20.5 {
         Button.OnPress open = ConfirmLinkScreen.confirmLink(screen, URI.create(DISCORD_URL), false);
@@ -447,7 +486,7 @@ public class MCTunnelClient implements ClientModInitializer {
 
     /** Title screen: labeled column right of the main buttons, or icons in the top-right corner. */
     private static void addTitleMenuButtons(Screen screen, int width) {
-        List<MenuEntry> entries = List.of(socialEntry(), wardrobeEntry(), settingsEntry(), discordEntry(screen));
+        List<MenuEntry> entries = List.of(socialEntry(), wardrobeEntry(), screenshotsEntry(screen), settingsEntry(), discordEntry(screen));
         Optional<AbstractWidget> anchor = findButtonByText(screen, Component.translatable("menu.singleplayer").getString());
         int columnW = labeledWidth(entries);
         if (!ClientSettings.get(Toggle.COMPACT_MENU_BUTTONS) && anchor.isPresent()) {
@@ -467,7 +506,7 @@ public class MCTunnelClient implements ClientModInitializer {
 
     /** Pause menu: column right of the vanilla buttons, labeled when it fits. */
     private static void addPauseMenuButtons(Screen screen, int width) {
-        List<MenuEntry> entries = List.of(socialEntry(), wardrobeEntry(), settingsEntry());
+        List<MenuEntry> entries = List.of(socialEntry(), wardrobeEntry(), screenshotsEntry(screen), settingsEntry());
         Optional<AbstractWidget> anchor = findButtonByText(screen, Component.translatable("menu.returnToGame").getString());
         int x = anchor.map(a -> a.getX() + a.getWidth()).orElse(width / 2 + 102) + MOD_BUTTON_MARGIN;
         int y = anchor.map(AbstractWidget::getY).orElse(MOD_BUTTON_COLUMN_TOP);

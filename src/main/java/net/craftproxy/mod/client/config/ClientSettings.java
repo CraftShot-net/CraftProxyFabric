@@ -52,6 +52,8 @@ public final class ClientSettings {
         SHOW_OTHER_BADGES("show_other_badges", true),
         // Screenshots (on: only adds a link to the chat message, nothing is sent before a click)
         SCREENSHOT_UPLOAD("screenshot_upload", true),
+        // Adds an [Open] link to the same message that shows the screenshot in the manager
+        SCREENSHOT_MANAGER_LINK("screenshot_manager_link", true),
         // Interface
         MENU_BUTTONS("menu_buttons", true),
         COMPACT_MENU_BUTTONS("compact_menu_buttons", false);
