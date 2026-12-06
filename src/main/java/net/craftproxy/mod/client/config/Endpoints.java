@@ -23,7 +23,8 @@ public final class Endpoints {
     private static final String DEFAULT_CRAFTSHOT = "https://craftshot.net";
     private static final String DEFAULT_MOJANG_SESSION = "https://sessionserver.mojang.com";
     private static final String DEFAULT_MOJANG_PROFILE = "https://api.mojang.com";
-    private static final String DEFAULT_TUNNEL_HOST = "craftproxy.net";
+    private static final String DEFAULT_TUNNEL_HOST = "tunnel.craftproxy.net";
+    private static final String DEFAULT_WORLD_DOMAIN = "craftproxy.net";
     private static final String DEFAULT_DISCORD = "https://discord.gg/wBj5Jf9pcm";
     private static final String DEFAULT_DISCORD_RPC = "https://discord.gg/HP9yR8A2m9";
 
@@ -57,9 +58,13 @@ public final class Endpoints {
         return raw("craftproxy.tunnel.host", "CRAFTPROXY_TUNNEL_HOST", DEFAULT_TUNNEL_HOST);
     }
 
-    /** Suffix of tunnel hostnames, used to recognise hosted worlds in Discord RPC. */
+    /**
+     * Suffix of hosted world addresses (e.g. {@code name.craftproxy.net}), used to recognise
+     * hosted worlds in Discord RPC. Separate from {@link #tunnelHost()}: the tunnel runs on its
+     * own subdomain, the world addresses stay directly under the main domain.
+     */
     public static String tunnelDomainSuffix() {
-        return "." + tunnelHost();
+        return "." + raw("craftproxy.world.domain", "CRAFTPROXY_WORLD_DOMAIN", DEFAULT_WORLD_DOMAIN);
     }
 
     /** Discord invite shown by the mod's social buttons. */
