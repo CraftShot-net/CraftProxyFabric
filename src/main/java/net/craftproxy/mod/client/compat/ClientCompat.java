@@ -105,6 +105,28 @@ public final class ClientCompat {
         *///?}
     }
 
+    /** Style that runs {@code command} on click and shows {@code hover} as tooltip. */
+    public static Style runOnClick(Style style, String command, Component hover) {
+        //? if >=1.21.5 {
+        return style.withClickEvent(new ClickEvent.RunCommand(command))
+                .withHoverEvent(new HoverEvent.ShowText(hover));
+        //?} else {
+        /*return style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command))
+                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, hover));
+        *///?}
+    }
+
+    /** Opens {@code uri} in the system browser without asking. */
+    public static void openUri(URI uri) {
+        //? if >=26.3 {
+        com.mojang.blaze3d.Blaze3D.openUri(uri);
+        //?} else if >=1.21.11 {
+        /*net.minecraft.util.Util.getPlatform().openUri(uri);
+        *///?} else {
+        /*net.minecraft.Util.getPlatform().openUri(uri);
+        *///?}
+    }
+
     /** Asks the player to confirm, then opens {@code url} in the browser; returns to {@code parent} afterwards. */
     public static void openLink(Screen parent, String url) {
         //? if >=1.20.5 {

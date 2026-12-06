@@ -48,6 +48,8 @@ public final class ClientSettings {
         SHOW_OWN_CAPE("show_own_cape", true),
         SHOW_OTHER_CAPES("show_other_capes", true),
         SHOW_OTHER_BADGES("show_other_badges", true),
+        // Screenshots (on: only adds a link to the chat message, nothing is sent before a click)
+        SCREENSHOT_UPLOAD("screenshot_upload", true),
         // Interface
         MENU_BUTTONS("menu_buttons", true),
         COMPACT_MENU_BUTTONS("compact_menu_buttons", false);

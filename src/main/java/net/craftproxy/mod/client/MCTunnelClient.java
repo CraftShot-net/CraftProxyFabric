@@ -9,6 +9,7 @@ import net.craftproxy.mod.client.config.Endpoints;
 import net.craftproxy.mod.client.chat.ChatNotifications;
 import net.craftproxy.mod.client.chat.ChatServices;
 import net.craftproxy.mod.client.chat.CraftShotChatService;
+import net.craftproxy.mod.client.screenshots.ScreenshotUploads;
 import net.craftproxy.mod.client.dto.AuthResponseDto;
 import net.craftproxy.mod.client.gui.ChatToast;
 import net.craftproxy.mod.client.gui.IconButton;
@@ -234,6 +235,8 @@ public class MCTunnelClient implements ClientModInitializer {
                 }
             }
         });
+        // Run by the [Upload] link next to "Saved screenshot as ...".
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> ScreenshotUploads.registerCommand(dispatcher));
         //? if >=26.1 {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommands.literal("host").executes(ctx -> {
         //?} else {

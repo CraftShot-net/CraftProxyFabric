@@ -6,6 +6,7 @@ import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.ClientSettings.Toggle;
+import net.craftproxy.mod.client.screenshots.ScreenshotUploads;
 import net.craftproxy.mod.client.ui.Anim;
 import net.craftproxy.mod.client.ui.Hits;
 import net.craftproxy.mod.client.ui.Icon;
@@ -34,6 +35,7 @@ public class SettingsScreen extends UiScreen {
         PRIVACY("privacy", Icon.LOCK, Toggle.APPEAR_OFFLINE, Toggle.SHOW_MY_BADGE, Toggle.DISCORD_PRESENCE, Toggle.DISCORD_SHOW_SERVER, Toggle.WORLD_GROUPS),
         NOTIFICATIONS("notifications", Icon.BELL, Toggle.MESSAGE_TOASTS, Toggle.WORLD_INVITE_TOASTS, Toggle.DESKTOP_NOTIFICATIONS, Toggle.TASKBAR_BADGE),
         COSMETICS("cosmetics", Icon.CAPE, Toggle.SHOW_OWN_CAPE, Toggle.SHOW_OTHER_CAPES, Toggle.SHOW_OTHER_BADGES),
+        SCREENSHOTS("screenshots", Icon.IMAGE, Toggle.SCREENSHOT_UPLOAD),
         INTERFACE("interface", Icon.GRID, Toggle.MENU_BUTTONS, Toggle.COMPACT_MENU_BUTTONS);
 
         final String key;
@@ -249,6 +251,7 @@ public class SettingsScreen extends UiScreen {
         if (toggle == Toggle.DISCORD_SHOW_SERVER) return ClientSettings.get(Toggle.DISCORD_PRESENCE);
         if (toggle == Toggle.SHOW_MY_BADGE) return !ClientSettings.get(Toggle.APPEAR_OFFLINE);
         if (toggle == Toggle.COMPACT_MENU_BUTTONS) return ClientSettings.get(Toggle.MENU_BUTTONS);
+        if (toggle == Toggle.SCREENSHOT_UPLOAD) return !ScreenshotUploads.craftShotModInstalled();
         return true;
     }
 
