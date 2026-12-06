@@ -2,6 +2,7 @@ package net.craftproxy.mod.client.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
@@ -12,14 +13,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
  * Player preferences of the CraftProxy client, stored in {@code config/craftproxy.json}.
- * Every setting is a boolean toggle; unknown or missing keys fall back to their defaults,
+ * Most settings are boolean toggles; a few remember a choice among enum values (stored as the
+ * lowercase constant name). Unknown or missing keys and values fall back to their defaults,
  * so new settings can be added without migrating old files.
  */
 public final class ClientSettings {
@@ -57,6 +62,8 @@ public final class ClientSettings {
     }
 
     private static final Map<Toggle, Boolean> VALUES = new LinkedHashMap<>();
+    /** Choice settings by JSON key, as the lowercase enum constant name. */
+    private static final Map<String, String> CHOICES = new LinkedHashMap<>();
     private static final List<Consumer<Toggle>> LISTENERS = new ArrayList<>();
     private static boolean loaded;
 
@@ -87,6 +94,26 @@ public final class ClientSettings {
         }
     }
 
+    /** A remembered choice under {@code key}; {@code fallback} when missing or no longer a known value. */
+    public static synchronized <E extends Enum<E>> E getChoice(String key, E fallback) {
+        ensureLoaded();
+        String stored = CHOICES.get(key);
+        if (stored == null) return fallback;
+        for (E value : fallback.getDeclaringClass().getEnumConstants()) {
+            if (value.name().toLowerCase(Locale.ROOT).equals(stored)) return value;
+        }
+        return fallback;
+    }
+
+    /** Remembers a choice under {@code key} and saves the file. */
+    public static synchronized void setChoice(String key, Enum<?> value) {
+        ensureLoaded();
+        String stored = value.name().toLowerCase(Locale.ROOT);
+        if (stored.equals(CHOICES.get(key))) return;
+        CHOICES.put(key, stored);
+        save();
+    }
+
     public static synchronized void addListener(Consumer<Toggle> listener) {
         LISTENERS.add(listener);
     }
@@ -103,6 +130,14 @@ public final class ClientSettings {
                     VALUES.put(toggle, json.get(toggle.key).getAsBoolean());
                 }
             }
+            Set<String> toggleKeys = new HashSet<>();
+            for (Toggle toggle : Toggle.values()) toggleKeys.add(toggle.key);
+            for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
+                JsonElement value = entry.getValue();
+                if (!toggleKeys.contains(entry.getKey()) && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+                    CHOICES.put(entry.getKey(), value.getAsString());
+                }
+            }
         } catch (Exception e) {
             System.err.println("[CraftProxy] Could not read " + FILE + ", using defaults: " + e.getMessage());
         }
@@ -112,6 +147,9 @@ public final class ClientSettings {
         JsonObject json = new JsonObject();
         for (Map.Entry<Toggle, Boolean> entry : VALUES.entrySet()) {
             json.addProperty(entry.getKey().key, entry.getValue());
+        }
+        for (Map.Entry<String, String> entry : CHOICES.entrySet()) {
+            json.addProperty(entry.getKey(), entry.getValue());
         }
         try {
             Files.createDirectories(FILE.getParent());

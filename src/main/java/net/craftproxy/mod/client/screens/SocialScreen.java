@@ -11,6 +11,7 @@ import net.craftproxy.mod.client.chat.ChatService;
 import net.craftproxy.mod.client.chat.ChatServices;
 import net.craftproxy.mod.client.chat.LinkPreviews;
 import net.craftproxy.mod.client.compat.ClientCompat;
+import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.compat.FileDialogs;
 import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.images.ChatImages;
@@ -97,6 +98,7 @@ public class SocialScreen extends UiScreen {
     private static final int INVITE_H = 32;
     private static final int EMPTY_H = 40;
     private static final int ADD_H = 58;
+    private static final int CHIP_H = 14;
     private static final int CHAT_HEADER_H = 36;
     /** Sender name above the first bubble of a run in group chats. */
     private static final int SENDER_H = 11;
@@ -146,6 +148,8 @@ public class SocialScreen extends UiScreen {
     private boolean scrollChatToBottom = true;
     private int lastMessageCount = -1;
     private final Set<String> collapsedSections = new HashSet<>();
+    /** Chip above the chat list; remembered across restarts. */
+    private ChatFilter chatFilter = ClientSettings.getChoice(FILTER_KEY, ChatFilter.ALL);
     private final Map<Integer, String> drafts = new HashMap<>();
     // Images waiting for the next message, per conversation like the drafts.
     private final Map<Integer, List<ChatAttachment>> pendingImages = new HashMap<>();
@@ -1459,6 +1463,19 @@ public class SocialScreen extends UiScreen {
 
     // --- Sidebar ---
 
+    /** Filter chips above the chat list: everything, online friends, or group chats. */
+    private enum ChatFilter {
+        ALL("filter.all"), ONLINE("filter.online"), GROUPS("filter.groups");
+
+        final String key;
+
+        ChatFilter(String key) {
+            this.key = key;
+        }
+    }
+
+    private static final String FILTER_KEY = "social_filter";
+
     private enum RowKind {SECTION, INVITE, REQUEST, FRIEND, HERE, GROUP, EMPTY, ADD}
 
     private record Row(RowKind kind, String key, String label, int count, int accent, UserDto user, WorldInviteDto invite,
@@ -1523,27 +1540,46 @@ public class SocialScreen extends UiScreen {
 
         // Friends and groups in one list like a messenger: newest conversation on top; without
         // messages online friends first, then by name. The search finds a group by a member's name too.
+        // The chips narrow it to online friends (AFK at the bottom) or to group chats.
         ChatService chat = chat();
         List<Row> chats = new ArrayList<>();
-        for (ChatGroup group : chat.groups()) {
-            boolean found = matches(group.name(), q);
-            for (ChatGroup.Member member : group.members()) found |= matches(member.name(), q);
-            if (found) chats.add(new Row(RowKind.GROUP, null, null, 0, 0, null, null, group));
+        if (chatFilter != ChatFilter.ONLINE) {
+            for (ChatGroup group : chat.groups()) {
+                boolean found = matches(group.name(), q);
+                for (ChatGroup.Member member : group.members()) found |= matches(member.name(), q);
+                if (found) chats.add(new Row(RowKind.GROUP, null, null, 0, 0, null, null, group));
+            }
         }
-        for (UserDto friend : friends) {
-            if (matches(friend.name(), q)) chats.add(new Row(RowKind.FRIEND, null, null, 0, 0, friend, null));
+        if (chatFilter != ChatFilter.GROUPS) {
+            for (UserDto friend : friends) {
+                if (chatFilter == ChatFilter.ONLINE && !isOnline(friend.name())) continue;
+                if (matches(friend.name(), q)) chats.add(new Row(RowKind.FRIEND, null, null, 0, 0, friend, null));
+            }
         }
-        chats.sort(Comparator.comparingLong((Row row) -> chat.lastActivity(chatKey(row))).reversed()
+        Comparator<Row> order = Comparator.comparingLong((Row row) -> chat.lastActivity(chatKey(row))).reversed()
                 .thenComparing(row -> row.kind() == RowKind.FRIEND && !isOnline(row.user().name()))
-                .thenComparing(row -> chatName(row).toLowerCase(Locale.ROOT)));
+                .thenComparing(row -> chatName(row).toLowerCase(Locale.ROOT));
+        if (chatFilter == ChatFilter.ONLINE) order = Comparator.comparing((Row row) -> isAfk(row.user().name())).thenComparing(order);
+        chats.sort(order);
+        String chatsLabel = switch (chatFilter) {
+            case ALL -> trs("section.chats");
+            case ONLINE -> trs("section.online");
+            case GROUPS -> trs("section.groups");
+        };
         // Only a heading when invites, requests or players here come first.
         if (!rows.isEmpty() && !chats.isEmpty()) {
-            section(rows, "chats", trs("section.chats"), chats.size(), 0, () -> rows.addAll(chats));
+            section(rows, "chats", chatsLabel, chats.size(), 0, () -> rows.addAll(chats));
         } else {
             rows.addAll(chats);
         }
 
-        if (rows.isEmpty()) {
+        if (chatFilter != ChatFilter.ALL) {
+            if (chats.isEmpty()) {
+                String empty = !q.isEmpty() ? trs("empty.no_match")
+                        : chatFilter == ChatFilter.ONLINE ? trs("empty.nobody_online") : trs("empty.no_groups");
+                rows.add(new Row(RowKind.EMPTY, "empty", empty, 0, 0, null, null));
+            }
+        } else if (rows.isEmpty()) {
             if (q.isEmpty()) {
                 rows.add(new Row(RowKind.EMPTY, "empty", trs("empty.no_friends"), 0, 0, null, null));
             } else {
@@ -1585,7 +1621,8 @@ public class SocialScreen extends UiScreen {
         if (groupView == GroupView.CREATE) UiRender.roundBorder(g, groupButton.x, groupButton.y, groupButton.w, groupButton.h, 3, Theme.ACCENT);
         if (addHintMode) UiRender.roundBorder(g, addButton.x, addButton.y, addButton.w, addButton.h, 3, Theme.ACCENT);
 
-        int listTop = headerBottom + 32;
+        drawFilterChips(g, wx + 8, headerBottom + 30, sideW - 16, mx, my);
+        int listTop = headerBottom + 48;
         listScroll.setBounds(wx + 4, listTop, sideW - 6, bottom - 4 - listTop);
         List<Row> rows = buildRows();
         int contentH = 2;
@@ -1618,6 +1655,66 @@ public class SocialScreen extends UiScreen {
         }
         hits.clearClip();
         listScroll.end(g, mx, my);
+    }
+
+    /** The "All · Online N · Groups N" chips, sharing the row's width like a segmented control. */
+    private void drawFilterChips(Gfx g, int x, int y, int w, int mx, int my) {
+        ChatFilter[] filters = ChatFilter.values();
+        int online = 0;
+        if (friendManager() != null) {
+            for (UserDto friend : friends) if (isOnline(friend.name())) online++;
+        }
+        int groups = friendManager() != null ? chat().groups().size() : 0;
+        String[] labels = new String[filters.length];
+        String[] counts = new String[filters.length];
+        for (int i = 0; i < filters.length; i++) {
+            labels[i] = trs(filters[i].key);
+            int count = switch (filters[i]) {
+                case ALL -> 0;
+                case ONLINE -> online;
+                case GROUPS -> groups;
+            };
+            counts[i] = count > 0 ? (count > 99 ? "99+" : Integer.toString(count)) : null;
+        }
+        int gap = 3;
+        int[] textW = new int[filters.length];
+        int total = 0;
+        boolean withCounts = true;
+        for (int pass = 0; pass < 2; pass++) {
+            total = 0;
+            for (int i = 0; i < filters.length; i++) {
+                textW[i] = this.font.width(labels[i]) + (withCounts && counts[i] != null ? 3 + this.font.width(counts[i]) : 0);
+                total += textW[i];
+            }
+            // Too narrow for the counts with some padding: show the labels only.
+            if (total + gap * (filters.length - 1) + 8 * filters.length <= w) break;
+            withCounts = false;
+        }
+        int extra = Math.max(0, w - total - gap * (filters.length - 1));
+        int cx = x;
+        for (int i = 0; i < filters.length; i++) {
+            ChatFilter filter = filters[i];
+            int cw = i == filters.length - 1 ? x + w - cx : textW[i] + extra / filters.length;
+            boolean selected = filter == chatFilter;
+            boolean hovered = UiRender.inside(mx, my, cx, y, cw, CHIP_H);
+            float t = hover.update("chip:" + filter.key, hovered && !selected);
+            int bg = selected ? Theme.ACCENT : Theme.mix(Theme.SURFACE, Theme.SURFACE_HOVER, t);
+            UiRender.roundRect(g, cx, y, cw, CHIP_H, 4, bg);
+            int tx = cx + (cw - textW[i]) / 2;
+            int labelColor = selected ? Theme.TEXT_ON_ACCENT : Theme.mix(Theme.TEXT_SECONDARY, Theme.TEXT, t);
+            UiRender.text(g, this.font, labels[i], tx, y + 3, labelColor);
+            if (withCounts && counts[i] != null) {
+                int countColor = selected ? Theme.withAlpha(Theme.TEXT_ON_ACCENT, 0xB0) : Theme.TEXT_MUTED;
+                UiRender.text(g, this.font, counts[i], tx + this.font.width(labels[i]) + 3, y + 3, countColor);
+            }
+            hits.add(cx, y, cw, CHIP_H, () -> {
+                if (chatFilter == filter) return;
+                chatFilter = filter;
+                ClientSettings.setChoice(FILTER_KEY, filter);
+                listScroll.scrollToTop();
+            });
+            cx += cw + gap;
+        }
     }
 
     private void drawSectionRow(Gfx g, Row row, int x, int y, int w, boolean hovered) {
