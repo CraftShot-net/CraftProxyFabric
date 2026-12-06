@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0
+
+- New screenshot manager: browse all your screenshots in game, view them large with zoom and pan, and step through them with the arrow keys. Open it from the title screen, the pause menu, an optional hotkey or the new [Open] link on the "Saved screenshot" chat message.
+- Edit screenshots: crop them and draw on them in a few colors and brush sizes, with undo. Edits are saved as a copy next to the original unless you choose to overwrite it.
+- Delete screenshots right from the manager. They go to the system trash, so you can get them back.
+- Upload screenshots to CraftShot from the manager or with the [Upload] link on the "Saved screenshot" message. The link is copied for you, and CraftProxy remembers which screenshots are already uploaded.
+- Group chats, plus a group of its own for every world you host.
+- Friends and groups share one chat list, newest conversation first, with filter chips for all chats, online friends and groups.
+- See when a friend is AFK and which server they play on.
+- New option to see your own name tag in third person.
+- CraftShot no longer sends you push notifications while you are actively playing.
+
 ## 1.5.1
 
 - The tunnel now connects to its own address, tunnel.craftproxy.net. Older versions will stop being able to host worlds soon, so please update.
