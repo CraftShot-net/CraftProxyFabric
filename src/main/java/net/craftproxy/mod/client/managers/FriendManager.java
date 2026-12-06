@@ -5,6 +5,7 @@ import net.craftproxy.mod.client.utils.DesktopNotifications;
 import net.minecraft.client.resources.language.I18n;
 import net.craftproxy.mod.client.MCTunnelClient;
 import net.craftproxy.mod.client.config.ClientSettings;
+import net.craftproxy.mod.client.config.Endpoints;
 import net.craftproxy.mod.client.gui.WorldInviteToast;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.craftproxy.mod.client.utils.SkinManager;
@@ -34,7 +35,9 @@ public class FriendManager {
     public record FriendsListResponse(List<UserDto> friends) {}
     public record PendingListResponse(List<UserDto> pending_requests) {}
     public record WorldInvitesListResponse(List<WorldInviteDto> invites) {} // Name der Liste ggf. an API anpassen
-    public record IngameStatusResponse(String username, boolean is_ingame_online, String last_seen) {}
+    /** {@code afk}, {@code idle_since} and {@code current_server} are missing on older backends. */
+    public record IngameStatusResponse(String username, boolean is_ingame_online, String last_seen,
+                                       Boolean afk, String idle_since, String current_server) {}
 
     // --- Caches ---
     private final CopyOnWriteArrayList<UserDto> cachedFriends = new CopyOnWriteArrayList<>();
@@ -445,10 +448,38 @@ public class FriendManager {
      * game, CraftShot sends no phone pushes for messages.
      */
     private static Object presenceBody(String state) {
-        return Map.of(
-                "badge", !"offline".equals(state) && ModBadgeManager.showsOwnBadge(),
-                "idle_seconds", InputActivity.idleSeconds(),
-                "toasts", ClientSettings.get(ClientSettings.Toggle.MESSAGE_TOASTS));
+        Map<String, Object> body = new java.util.HashMap<>();
+        body.put("badge", !"offline".equals(state) && ModBadgeManager.showsOwnBadge());
+        body.put("idle_seconds", InputActivity.idleSeconds());
+        body.put("toasts", ClientSettings.get(ClientSettings.Toggle.MESSAGE_TOASTS));
+        // Friends see the server (as far as the CraftShot privacy settings allow); null clears it.
+        body.put("server", currentServerAddress());
+        return body;
+    }
+
+    /**
+     * Address of the multiplayer server the player is on, or {@code null} in singleplayer, in hosted
+     * CraftProxy worlds (the address would let anyone in) and on LAN or local addresses.
+     */
+    static String currentServerAddress() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.getSingleplayerServer() != null || mc.getConnection() == null) return null;
+        net.minecraft.client.multiplayer.ServerData server = mc.getCurrentServer();
+        if (server == null || server.ip == null) return null;
+        String address = server.ip.trim().toLowerCase(java.util.Locale.ROOT);
+        String host = address.startsWith("[") ? address : address.replaceFirst(":\\d+$", "");
+        if (host.isEmpty() || host.endsWith(Endpoints.tunnelDomainSuffix()) || isLocalHost(host)) return null;
+        return address;
+    }
+
+    private static boolean isLocalHost(String host) {
+        if (host.equals("localhost") || host.endsWith(".local") || host.startsWith("[")) return true;
+        if (!host.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) return false;
+        String[] parts = host.split("\\.");
+        int a = Integer.parseInt(parts[0]);
+        int b = Integer.parseInt(parts[1]);
+        return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31)
+                || (a == 169 && b == 254) || a == 0;
     }
 
     /** Completes with whether CraftShot accepted the update; the CraftProxy call is best effort. */

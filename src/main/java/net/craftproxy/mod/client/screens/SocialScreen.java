@@ -125,6 +125,10 @@ public class SocialScreen extends UiScreen {
     private final List<WorldInviteDto> worldInvites = new CopyOnWriteArrayList<>();
     private final Map<String, Boolean> onlineStatusByName = new ConcurrentHashMap<>();
     private final Map<String, String> lastSeenByName = new ConcurrentHashMap<>();
+    /** Since when an online friend gave no input (CraftProxy only); absent while active. */
+    private final Map<String, Instant> afkSinceByName = new ConcurrentHashMap<>();
+    /** Server an online friend plays on, as far as they share it. */
+    private final Map<String, String> serverByName = new ConcurrentHashMap<>();
     private final Map<String, Long> statusFetchAtMillis = new ConcurrentHashMap<>();
     private final Set<String> inFlightStatusFetches = ConcurrentHashMap.newKeySet();
 
@@ -397,6 +401,8 @@ public class SocialScreen extends UiScreen {
         }
         onlineStatusByName.keySet().removeIf(name -> !validNames.contains(name));
         lastSeenByName.keySet().removeIf(name -> !validNames.contains(name));
+        afkSinceByName.keySet().removeIf(name -> !validNames.contains(name));
+        serverByName.keySet().removeIf(name -> !validNames.contains(name));
         statusFetchAtMillis.keySet().removeIf(name -> !validNames.contains(name));
         inFlightStatusFetches.removeIf(name -> !validNames.contains(name));
     }
@@ -415,6 +421,13 @@ public class SocialScreen extends UiScreen {
                     onlineStatusByName.put(username, status.is_ingame_online());
                     String lastSeen = status.last_seen();
                     if (lastSeen != null) lastSeenByName.put(username, lastSeen);
+                    Instant afkSince = Boolean.TRUE.equals(status.afk()) && status.idle_since() != null
+                            ? parseLastSeen(status.idle_since()) : null;
+                    if (afkSince != null) afkSinceByName.put(username, afkSince);
+                    else afkSinceByName.remove(username);
+                    String server = status.current_server();
+                    if (server != null && !server.isBlank()) serverByName.put(username, server);
+                    else serverByName.remove(username);
                 }))
                 .exceptionally(ex -> null)
                 .whenComplete((result, error) -> inFlightStatusFetches.remove(username));
@@ -422,6 +435,36 @@ public class SocialScreen extends UiScreen {
 
     private boolean isOnline(String name) {
         return onlineStatusByName.getOrDefault(name, false);
+    }
+
+    private boolean isAfk(String name) {
+        return isOnline(name) && afkSinceByName.containsKey(name);
+    }
+
+    /** Color of the status dot: online, AFK or offline. */
+    private int statusColor(String name) {
+        if (!isOnline(name)) return Theme.OFFLINE;
+        return isAfk(name) ? Theme.WARNING : Theme.ONLINE;
+    }
+
+    /** "AFK", "AFK for 12 min", "AFK for 2 h". */
+    private String afkText(String name) {
+        Instant since = afkSinceByName.get(name);
+        long minutes = since == null ? 0 : Math.max(0, Duration.between(since, Instant.now()).toMinutes());
+        if (minutes < 1) return trs("status.afk");
+        if (minutes < 60) return trs("status.afk_minutes", minutes);
+        return trs("status.afk_hours", minutes / 60);
+    }
+
+    /**
+     * Status of an online friend: "Online", "AFK for 12 min", with the server when they share it
+     * ("Online · on play.example.net"); {@code null} when offline.
+     */
+    private String onlineText(String name) {
+        if (!isOnline(name)) return null;
+        String text = isAfk(name) ? afkText(name) : trs("status.online");
+        String server = serverByName.get(name);
+        return server != null ? text + " · " + trs("status.on_server", server) : text;
     }
 
     /** Localized "last online" text for an offline friend, or {@code null} when unknown. */
@@ -1610,7 +1653,7 @@ public class SocialScreen extends UiScreen {
         boolean online = isOnline(friend.name());
         Identifier skin = SkinManager.getSkin(friend.name(), friend.minecraft_uuid()).get().texture();
         UiRender.head(g, skin, x + 6, y + 4, 18, bg);
-        UiRender.statusDot(g, x + 23, y + 21, 5, online ? Theme.ONLINE : Theme.OFFLINE, bg);
+        UiRender.statusDot(g, x + 23, y + 21, 5, statusColor(friend.name()), bg);
 
         int unread = chat().unreadCount(friend.id());
         int badgeSpace = unread > 0 ? 18 : 0;
@@ -1625,8 +1668,8 @@ public class SocialScreen extends UiScreen {
             sub = (last.outgoing() ? trs("chat.you_prefix") : "") + last.previewText();
             subColor = unread > 0 ? Theme.TEXT_SECONDARY : Theme.TEXT_MUTED;
         } else if (online) {
-            sub = trs("status.online");
-            subColor = Theme.mix(Theme.ONLINE, Theme.TEXT_MUTED, 0.35F);
+            sub = onlineText(friend.name());
+            subColor = Theme.mix(statusColor(friend.name()), Theme.TEXT_MUTED, 0.35F);
         } else {
             String seen = lastSeenText(friend.name());
             sub = seen != null ? seen : trs("status.offline");
@@ -1889,14 +1932,14 @@ public class SocialScreen extends UiScreen {
         boolean online = isOnline(friend.name());
         Identifier skin = SkinManager.getSkin(friend.name(), friend.minecraft_uuid()).get().texture();
         UiRender.head(g, skin, px + 10, ay, 22, Theme.WINDOW);
-        UiRender.statusDot(g, px + 30, ay + 20, 6, online ? Theme.ONLINE : Theme.OFFLINE, Theme.WINDOW);
+        UiRender.statusDot(g, px + 30, ay + 20, 6, statusColor(friend.name()), Theme.WINDOW);
         Component name = Component.literal(friend.name()).withStyle(s -> s.withBold(true));
         UiRender.text(g, this.font, name, px + 40, ay + 2, Theme.TEXT);
         String statusText;
         int statusColor;
         if (online) {
-            statusText = trs("status.online");
-            statusColor = Theme.ONLINE;
+            statusText = onlineText(friend.name());
+            statusColor = statusColor(friend.name());
         } else {
             String seen = lastSeenText(friend.name());
             statusText = seen != null ? trs("status.offline_last_seen", seen) : trs("status.offline");
