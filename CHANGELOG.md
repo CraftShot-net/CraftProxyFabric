@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- The tunnel now connects to its own address, tunnel.craftproxy.net. Older versions will stop being able to host worlds soon, so please update.
+
 ## 1.5.0
 
 - Edit and delete your own direct messages: hover a message or right-click it. Deleted messages stay as a placeholder.
