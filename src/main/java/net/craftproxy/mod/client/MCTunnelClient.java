@@ -14,6 +14,7 @@ import net.craftproxy.mod.client.gui.ChatToast;
 import net.craftproxy.mod.client.gui.IconButton;
 import net.craftproxy.mod.client.gui.LabeledButton;
 import net.craftproxy.mod.client.managers.FriendManager;
+import net.craftproxy.mod.client.utils.InputActivity;
 import net.craftproxy.mod.client.utils.MojangSession;
 import net.craftproxy.mod.client.managers.ModBadgeManager;
 import net.craftproxy.mod.client.managers.TunnelManager;
@@ -173,6 +174,7 @@ public class MCTunnelClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             SkinManager.tick(client);
             WorldGroups.tick(client);
+            InputActivity.tick(client);
 
             if (pendingHotkeyAction != null) {
                 Runnable action = pendingHotkeyAction;

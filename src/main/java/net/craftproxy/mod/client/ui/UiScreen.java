@@ -3,6 +3,7 @@ package net.craftproxy.mod.client.ui;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
+import net.craftproxy.mod.client.utils.InputActivity;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -309,6 +310,7 @@ public abstract class UiScreen extends Screen {
     }
 
     private boolean handleKey(int key, boolean paste, boolean copy) {
+        InputActivity.touch();
         if (key == InputConstants.KEY_ESCAPE) {
             if (dialog != null && !dialog.isClosed()) {
                 dialog.close();

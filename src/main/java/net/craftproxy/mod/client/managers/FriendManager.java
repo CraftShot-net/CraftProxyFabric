@@ -1,5 +1,6 @@
 package net.craftproxy.mod.client.managers;
 
+import net.craftproxy.mod.client.utils.InputActivity;
 import net.craftproxy.mod.client.utils.DesktopNotifications;
 import net.minecraft.client.resources.language.I18n;
 import net.craftproxy.mod.client.MCTunnelClient;
@@ -438,9 +439,16 @@ public class FriendManager {
         return ClientSettings.get(ClientSettings.Toggle.APPEAR_OFFLINE);
     }
 
-    /** CraftProxy badge: whether other CraftProxy players may see it next to this player's name. */
+    /**
+     * CraftProxy badge: whether other CraftProxy players may see it next to this player's name.
+     * {@code idle_seconds} and {@code toasts}: while the player is active and gets message toasts in
+     * game, CraftShot sends no phone pushes for messages.
+     */
     private static Object presenceBody(String state) {
-        return Map.of("badge", !"offline".equals(state) && ModBadgeManager.showsOwnBadge());
+        return Map.of(
+                "badge", !"offline".equals(state) && ModBadgeManager.showsOwnBadge(),
+                "idle_seconds", InputActivity.idleSeconds(),
+                "toasts", ClientSettings.get(ClientSettings.Toggle.MESSAGE_TOASTS));
     }
 
     /** Completes with whether CraftShot accepted the update; the CraftProxy call is best effort. */
