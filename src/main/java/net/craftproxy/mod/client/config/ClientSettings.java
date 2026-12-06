@@ -46,6 +46,8 @@ public final class ClientSettings {
         TASKBAR_BADGE("taskbar_badge", true),
         // Cosmetics
         SHOW_OWN_CAPE("show_own_cape", true),
+        // Off like in vanilla, where you never see your own name tag
+        SHOW_OWN_NAMETAG("show_own_nametag", false),
         SHOW_OTHER_CAPES("show_other_capes", true),
         SHOW_OTHER_BADGES("show_other_badges", true),
         // Screenshots (on: only adds a link to the chat message, nothing is sent before a click)

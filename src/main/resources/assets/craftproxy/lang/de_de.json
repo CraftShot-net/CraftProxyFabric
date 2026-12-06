@@ -241,6 +241,8 @@
   "notification.craftproxy.world_invite.title": "Welt-Einladung von %s",
   "screen.craftproxy.settings.option.show_own_cape": "Eigenes Cape anzeigen",
   "screen.craftproxy.settings.option.show_own_cape.description": "Zeigt dein ausgerüstetes CraftProxy-Cape an deinem Charakter. Ändert nur, was du siehst.",
+  "screen.craftproxy.settings.option.show_own_nametag": "Eigenen Namen anzeigen",
+  "screen.craftproxy.settings.option.show_own_nametag.description": "Zeigt deinen Namen über deinem Kopf in der Third-Person-Ansicht (F5), so wie andere Spieler ihn sehen. Ändert nur, was du siehst.",
   "screen.craftproxy.settings.option.show_other_capes": "Capes anderer Spieler anzeigen",
   "screen.craftproxy.settings.option.show_other_capes.description": "Zeigt CraftProxy-Capes an anderen Spielern. Ändert nur, was du siehst.",
   "screen.craftproxy.settings.option.show_other_badges": "CraftProxy-Badges anzeigen",
