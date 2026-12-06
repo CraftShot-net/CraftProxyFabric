@@ -24,26 +24,37 @@ public class ChatToast extends CraftToast {
 
     private final int friendId;
     private final String sender;
-    private final Supplier<SkinData> skinSupplier;
+    private String skinName;
     private String preview;
     private int count = 1;
+    private Supplier<SkinData> skinSupplier;
 
-    private ChatToast(int friendId, String sender, String preview) {
+    private ChatToast(int friendId, String sender, String skinName, String preview) {
         this.friendId = friendId;
         this.sender = sender;
         this.preview = oneLine(preview);
-        this.skinSupplier = SkinManager.getSkinAsyncPublic(sender);
+        this.skinName = skinName;
+        this.skinSupplier = SkinManager.getSkinAsyncPublic(skinName);
     }
 
     public static void show(int friendId, String sender, String preview) {
+        show(friendId, sender, sender, preview);
+    }
+
+    /** {@code skinName}: whose head the toast shows (in group chats the latest sender, not the group). */
+    public static void show(int friendId, String sender, String skinName, String preview) {
         ChatToast existing = ACTIVE.get(friendId);
         if (existing != null && existing.isLive()) {
             existing.preview = oneLine(preview);
             existing.count++;
+            if (!skinName.equals(existing.skinName)) {
+                existing.skinName = skinName;
+                existing.skinSupplier = SkinManager.getSkinAsyncPublic(skinName);
+            }
             existing.restartTimer();
             return;
         }
-        ChatToast toast = new ChatToast(friendId, sender, preview);
+        ChatToast toast = new ChatToast(friendId, sender, skinName, preview);
         ACTIVE.put(friendId, toast);
         ClientCompat.addToast(toast);
     }

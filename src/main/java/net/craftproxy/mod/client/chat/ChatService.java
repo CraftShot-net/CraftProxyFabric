@@ -112,4 +112,72 @@ public interface ChatService {
         return CompletableFuture.failedFuture(
                 new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Deleting is not supported"));
     }
+
+    // --- Group chats: addressed by ChatGroup#key() wherever the methods above take a friend id ---
+
+    /** Whether the service has group chats at all. */
+    default boolean supportsGroups() {
+        return false;
+    }
+
+    /** The groups the local player is a member of. */
+    default List<ChatGroup> groups() {
+        return List.of();
+    }
+
+    /** The group with this conversation key, or {@code null}. */
+    default ChatGroup group(int key) {
+        for (ChatGroup group : groups()) {
+            if (group.key() == key) return group;
+        }
+        return null;
+    }
+
+    /** User id of the local player in the chat backend, -1 when unknown. */
+    default int myUserId() {
+        return -1;
+    }
+
+    /** Most members (besides the local player) a new group may have. */
+    default int maxGroupMembers() {
+        return 0;
+    }
+
+    /** Creates a group with these users; completes with the new group's key. */
+    default CompletableFuture<Integer> createGroup(String name, List<Integer> userIds) {
+        return unsupportedGroups();
+    }
+
+    /** Renames a group (owner only). */
+    default CompletableFuture<Void> renameGroup(int key, String name) {
+        return unsupportedGroups();
+    }
+
+    /** Leaves a group; it disappears from {@link #groups()}. */
+    default CompletableFuture<Void> leaveGroup(int key) {
+        return unsupportedGroups();
+    }
+
+    /** Adds a user to a group (owner only). */
+    default CompletableFuture<Void> addGroupMember(int key, int userId) {
+        return unsupportedGroups();
+    }
+
+    /** Removes a member from a group (owner only). */
+    default CompletableFuture<Void> removeGroupMember(int key, int userId) {
+        return unsupportedGroups();
+    }
+
+    /**
+     * Hosting a world: reports who plays in it, and those with CraftProxy end up in the world's
+     * group chat. Completes with the group's key, or -1 when there is no group (yet).
+     */
+    default CompletableFuture<Integer> syncWorldGroup(String world, List<java.util.UUID> players) {
+        return unsupportedGroups();
+    }
+
+    private static <T> CompletableFuture<T> unsupportedGroups() {
+        return CompletableFuture.failedFuture(
+                new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Groups are not supported"));
+    }
 }

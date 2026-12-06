@@ -33,6 +33,7 @@ public final class ClientSettings {
         SHOW_MY_BADGE("show_my_badge", true),
         DISCORD_PRESENCE("discord_presence", true),
         DISCORD_SHOW_SERVER("discord_show_server", true),
+        WORLD_GROUPS("world_groups", true),
         // Notifications
         MESSAGE_TOASTS("message_toasts", true),
         WORLD_INVITE_TOASTS("world_invite_toasts", true),

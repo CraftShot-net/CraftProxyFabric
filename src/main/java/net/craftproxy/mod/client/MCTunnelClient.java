@@ -21,6 +21,7 @@ import net.craftproxy.mod.client.managers.WardrobeManager;
 import net.craftproxy.mod.client.rpc.DiscordRPCManager;
 import net.craftproxy.mod.client.screens.SettingsScreen;
 import net.craftproxy.mod.client.screens.SocialScreen;
+import net.craftproxy.mod.client.social.WorldGroups;
 import net.craftproxy.mod.client.screens.WardrobeScreen;
 import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.utils.HttpUtils;
@@ -171,6 +172,7 @@ public class MCTunnelClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             SkinManager.tick(client);
+            WorldGroups.tick(client);
 
             if (pendingHotkeyAction != null) {
                 Runnable action = pendingHotkeyAction;

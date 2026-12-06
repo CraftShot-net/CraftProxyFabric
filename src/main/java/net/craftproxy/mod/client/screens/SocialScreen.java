@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.craftproxy.mod.CraftProxy;
 import net.craftproxy.mod.client.MCTunnelClient;
 import net.craftproxy.mod.client.chat.ChatAttachment;
+import net.craftproxy.mod.client.chat.ChatGroup;
 import net.craftproxy.mod.client.chat.ChatMessage;
 import net.craftproxy.mod.client.chat.ChatSendException;
 import net.craftproxy.mod.client.chat.ChatService;
@@ -64,9 +65,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
- * Social hub: friend list with search, requests and world invites on the left, direct chat
- * with the selected friend on the right. Right-clicking a friend opens a context menu
- * (message, world invite, copy name, remove).
+ * Social hub: friend list with search, requests, world invites and group chats on the left, the chat
+ * with the selected friend or group on the right. Right-clicking a friend or group opens a context menu.
+ * Creating and managing a group happens in the chat pane ({@link GroupView}).
  */
 public class SocialScreen extends UiScreen {
     private static final String TRANSLATION_PREFIX = "screen.craftproxy.social.";
@@ -81,7 +82,7 @@ public class SocialScreen extends UiScreen {
         return INSTANCE;
     }
 
-    /** Opens the social screen with the conversation with {@code friendId} selected (toast click). */
+    /** Opens the social screen with the conversation {@code friendId} (a friend or a group key) selected (toast click). */
     public static void openChat(int friendId) {
         SocialScreen screen = getInstance();
         if (ClientCompat.currentScreen() != screen) {
@@ -97,6 +98,9 @@ public class SocialScreen extends UiScreen {
     private static final int EMPTY_H = 40;
     private static final int ADD_H = 58;
     private static final int CHAT_HEADER_H = 36;
+    /** Sender name above the first bubble of a run in group chats. */
+    private static final int SENDER_H = 11;
+    private static final int GROUP_ROW_H = 22;
     private static final int COMPOSER_H = 20;
     private static final int ATTACH_STRIP_H = 38;
     private static final int ATTACH_TILE = 32;
@@ -164,6 +168,14 @@ public class SocialScreen extends UiScreen {
     private String editDraft;
     private boolean savingEdit;
 
+    /** The chat pane shows the group editor instead of a chat: a new group, or members and name of the selected one. */
+    private enum GroupView {CREATE, MANAGE}
+
+    private GroupView groupView;
+    /** Friends ticked for a new group. */
+    private final Set<Integer> groupPicks = new HashSet<>();
+    private boolean groupBusy;
+
     // --- Layout ---
     private int wx, wy, ww, wh, sideW;
     private int headerBottom;
@@ -178,6 +190,11 @@ public class SocialScreen extends UiScreen {
     private UiButton imageButton;
     private UiButton inviteButton;
     private UiButton moreButton;
+    private UiTextField groupNameField;
+    private UiButton groupButton;
+    private UiButton groupSaveButton;
+    private UiButton groupCloseButton;
+    private final ScrollArea groupScroll = new ScrollArea();
     private final ScrollArea listScroll = new ScrollArea();
     private final ScrollArea chatScroll = new ScrollArea();
     private final Hits hits = new Hits();
@@ -222,14 +239,18 @@ public class SocialScreen extends UiScreen {
 
         String search = searchField != null ? searchField.getValue() : "";
         String message = chatField != null ? chatField.getValue() : "";
+        String groupName = groupNameField != null ? groupNameField.getValue() : "";
 
         searchField = new UiTextField(this.font, 32, tr("search.hint"), Icon.SEARCH);
         chatField = new UiTextField(this.font, chat().maxLength(), tr("chat.hint_generic"), null);
         searchField.setValue(search);
         chatField.setValue(message);
         searchField.box.setResponder(value -> listScroll.scrollToTop());
+        groupNameField = new UiTextField(this.font, 100, tr("group.name_hint"), Icon.PENCIL);
+        groupNameField.setValue(groupName);
         this.addRenderableWidget(searchField.box);
         this.addRenderableWidget(chatField.box);
+        this.addRenderableWidget(groupNameField.box);
 
         closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, () -> ClientCompat.setScreen(null));
         settingsButton = UiButton.icon(Icon.GEAR, UiButton.Style.GHOST, Component.translatable("screen.craftproxy.settings.open").getString(), SettingsScreen::open);
@@ -258,13 +279,21 @@ public class SocialScreen extends UiScreen {
         });
         moreButton = UiButton.icon(Icon.MORE, UiButton.Style.GHOST, trs("more"), () -> {
             UserDto friend = selectedFriend();
+            ChatGroup group = selectedGroup();
             if (friend != null) openFriendMenu(friend, moreButton.x, moreButton.y + moreButton.h + 2);
+            else if (group != null) openGroupMenu(group, moreButton.x, moreButton.y + moreButton.h + 2);
         });
+        groupButton = UiButton.icon(Icon.GROUP, UiButton.Style.SECONDARY, null, this::startCreateGroup)
+                .enabledWhen(() -> chat().supportsGroups())
+                .tooltip(() -> chat().supportsGroups() ? trs("group.new") : trs("group.unavailable"));
+        groupSaveButton = new UiButton(tr("group.create"), Icon.CHECK, UiButton.Style.PRIMARY, this::submitGroupView)
+                .enabledWhen(this::canSubmitGroupView);
+        groupCloseButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, trs("group.close"), this::closeGroupView);
 
         layoutWidgets();
         addHintMode = false;
-        UserDto selected = selectedFriend();
-        if (selected != null) chatField.box.setHint(hint(tr("chat.hint", selected.name())));
+        String title = chatTitle();
+        if (title != null) chatField.box.setHint(hint(tr("chat.hint", title)));
         scrollChatToBottom = true;
         refreshData();
     }
@@ -274,7 +303,8 @@ public class SocialScreen extends UiScreen {
         int sideInner = sideW - 16;
         closeButton.bounds(wx + ww - 24, wy + 6, 18, 18);
         settingsButton.bounds(closeButton.x - 22, wy + 6, 18, 18);
-        searchField.setBounds(sx, headerBottom + 8, sideInner - 22, 18);
+        searchField.setBounds(sx, headerBottom + 8, sideInner - 44, 18);
+        groupButton.bounds(sx + sideInner - 40, headerBottom + 8, 18, 18);
         addButton.bounds(sx + sideInner - 18, headerBottom + 8, 18, 18);
 
         int px = wx + sideW;
@@ -288,6 +318,13 @@ public class SocialScreen extends UiScreen {
         imageButton.bounds(px + 10, composerY, 20, COMPOSER_H);
         chatField.setBounds(fieldX, composerY, px + pw - 10 - 26 - fieldX, COMPOSER_H);
         sendButton.bounds(px + pw - 10 - 22, composerY, 22, COMPOSER_H);
+
+        groupCloseButton.bounds(px + pw - 26, headerBottom + 9, 18, 18);
+        int saveW = Math.max(UiButton.widthFor(this.font, tr("group.create"), Icon.CHECK),
+                UiButton.widthFor(this.font, tr("group.save"), Icon.CHECK));
+        int nameY = headerBottom + CHAT_HEADER_H + 9;
+        groupSaveButton.bounds(px + pw - 10 - saveW, nameY, saveW, 18);
+        groupNameField.setBounds(px + 10, nameY, groupSaveButton.x - 6 - (px + 10), 18);
     }
 
     private void registerListeners() {
@@ -427,7 +464,7 @@ public class SocialScreen extends UiScreen {
     }
 
     private UserDto selectedFriend() {
-        if (selectedFriendId < 0) return null;
+        if (selectedFriendId < 0 || ChatGroup.isGroupKey(selectedFriendId)) return null;
         for (UserDto friend : friends) {
             if (friend.id() == selectedFriendId) return friend;
         }
@@ -435,6 +472,23 @@ public class SocialScreen extends UiScreen {
         ModBadgeManager.BadgeUser here = hereById.get(selectedFriendId);
         if (here != null) return new UserDto(here.id(), here.name(), here.uuid().toString());
         return null;
+    }
+
+    private ChatGroup selectedGroup() {
+        return ChatGroup.isGroupKey(selectedFriendId) ? chat().group(selectedFriendId) : null;
+    }
+
+    /** Whether a friend or a group chat is selected. */
+    private boolean hasChat() {
+        return selectedFriend() != null || selectedGroup() != null;
+    }
+
+    /** Name of the selected friend or group, or {@code null}. */
+    private String chatTitle() {
+        UserDto friend = selectedFriend();
+        if (friend != null) return friend.name();
+        ChatGroup group = selectedGroup();
+        return group != null ? group.name() : null;
     }
 
     private static Component hint(Component text) {
@@ -528,27 +582,38 @@ public class SocialScreen extends UiScreen {
     }
 
     private void selectFriend(UserDto friend) {
-        if (friend.id() == selectedFriendId) {
+        selectChat(friend.id(), friend.name());
+    }
+
+    /** Opens the conversation {@code key} (a friend or a group) named {@code name} in the chat pane. */
+    private void selectChat(int key, String name) {
+        closeGroupView();
+        if (key == selectedFriendId) {
             this.setFocused(chatField.box);
             return;
         }
         stopEditing();
         clearTextSelection();
         if (selectedFriendId >= 0) drafts.put(selectedFriendId, chatField.getValue());
-        selectedFriendId = friend.id();
+        selectedFriendId = key;
         chatField.setVisible(true);
-        chatField.setValue(drafts.getOrDefault(friend.id(), ""));
-        chatField.box.setHint(hint(tr("chat.hint", friend.name())));
-        chat().markRead(friend.id());
+        chatField.setValue(drafts.getOrDefault(key, ""));
+        chatField.box.setHint(hint(tr("chat.hint", name)));
+        chat().markRead(key);
         scrollChatToBottom = true;
         lastMessageCount = -1;
         chatAppear.set(0.0F);
         this.setFocused(chatField.box);
     }
 
-    /** Selects the conversation with {@code friendId}, even if the list has not arrived yet. */
+    /** Selects the conversation with {@code friendId} (or group key), even if the list has not arrived yet. */
     private void openConversation(int friendId) {
         if (chatField == null) {
+            return;
+        }
+        ChatGroup group = chat().group(friendId);
+        if (group != null) {
+            selectChat(group.key(), group.name());
             return;
         }
         for (UserDto friend : friends) {
@@ -557,6 +622,7 @@ public class SocialScreen extends UiScreen {
                 return;
             }
         }
+        closeGroupView();
         stopEditing();
         clearTextSelection();
         selectedFriendId = friendId;
@@ -573,15 +639,15 @@ public class SocialScreen extends UiScreen {
             saveEdit();
             return;
         }
-        UserDto friend = selectedFriend();
+        int key = selectedFriendId;
         String text = chatField.getValue().strip();
         List<ChatAttachment> images = List.copyOf(pending());
-        if (friend == null || uploading || preparingImages > 0 || (text.isEmpty() && images.isEmpty())) return;
+        if (!hasChat() || uploading || preparingImages > 0 || (text.isEmpty() && images.isEmpty())) return;
         scrollChatToBottom = true;
         if (images.isEmpty()) {
             chatField.setValue("");
-            drafts.remove(friend.id());
-            chat().send(friend.id(), text).exceptionally(ex -> {
+            drafts.remove(key);
+            chat().send(key, text).exceptionally(ex -> {
                 this.minecraft.execute(() -> {
                     scrollChatToBottom = false;
                     showSendFailure(ChatSendException.reasonOf(ex), false);
@@ -593,7 +659,7 @@ public class SocialScreen extends UiScreen {
 
         // Uploads take a moment: keep text and images in the composer until the server accepted them,
         // so a failed upload can simply be sent again.
-        int friendId = friend.id();
+        int friendId = key;
         uploading = true;
         chat().send(friendId, text, images).whenComplete((message, error) -> this.minecraft.execute(() -> {
             uploading = false;
@@ -954,7 +1020,7 @@ public class SocialScreen extends UiScreen {
     }
 
     private boolean canAttachImages() {
-        return chat().supportsImages() && selectedFriend() != null && !uploading && editingMessage == null;
+        return chat().supportsImages() && hasChat() && groupView == null && !uploading && editingMessage == null;
     }
 
     private void pickImages() {
@@ -1147,6 +1213,154 @@ public class SocialScreen extends UiScreen {
                 .danger(trs("menu.decline_invite"), Icon.CLOSE, () -> dismissInvite(invite)), x, y);
     }
 
+    // --- Groups ---
+
+    private boolean isGroupOwner(ChatGroup group) {
+        return group != null && group.isOwner(chat().myUserId());
+    }
+
+    /** Shows the "new group" view in the chat pane: a name and the friends to put in. */
+    private void startCreateGroup() {
+        if (!chat().supportsGroups()) return;
+        stopEditing();
+        clearTextSelection();
+        if (selectedFriendId >= 0) drafts.put(selectedFriendId, chatField.getValue());
+        groupView = GroupView.CREATE;
+        groupPicks.clear();
+        groupNameField.setValue("");
+        groupScroll.scrollToTop();
+        chatAppear.set(0.0F);
+        this.setFocused(groupNameField.box);
+    }
+
+    /** Members and settings of {@code group} in the chat pane (rename and members for the owner). */
+    private void openGroupManage(ChatGroup group) {
+        if (group == null) return;
+        if (selectedFriendId != group.key()) selectChat(group.key(), group.name());
+        stopEditing();
+        clearTextSelection();
+        groupView = GroupView.MANAGE;
+        groupNameField.setValue(group.name());
+        groupScroll.scrollToTop();
+        chatAppear.set(0.0F);
+        this.setFocused(null);
+    }
+
+    private void closeGroupView() {
+        if (groupView == null) return;
+        groupView = null;
+        groupPicks.clear();
+        groupNameField.setVisible(false);
+        chatAppear.set(0.0F);
+        if (hasChat()) this.setFocused(chatField.box);
+    }
+
+    private boolean canSubmitGroupView() {
+        if (groupBusy || groupView == null) return false;
+        if (groupView == GroupView.CREATE) {
+            return groupPicks.size() >= 2 && groupPicks.size() <= chat().maxGroupMembers();
+        }
+        ChatGroup group = selectedGroup();
+        String name = groupNameField.getValue().strip();
+        return isGroupOwner(group) && !name.isEmpty() && !name.equals(group.name());
+    }
+
+    /** Creates the new group, or saves the new name of the managed one. */
+    private void submitGroupView() {
+        if (!canSubmitGroupView()) return;
+        String name = groupNameField.getValue().strip();
+        groupBusy = true;
+        if (groupView == GroupView.CREATE) {
+            List<Integer> members = List.copyOf(groupPicks);
+            chat().createGroup(name, members).whenComplete((key, error) -> this.minecraft.execute(() -> {
+                groupBusy = false;
+                if (error != null) {
+                    showNotice(tr("notice.group_create_failed"), Icon.CLOSE, Theme.DANGER);
+                    return;
+                }
+                ChatGroup group = chat().group(key);
+                selectChat(key, group != null ? group.name() : name);
+                showNotice(tr("notice.group_created"), Icon.CHECK, Theme.SUCCESS);
+            }));
+            return;
+        }
+        ChatGroup group = selectedGroup();
+        chat().renameGroup(group.key(), name).whenComplete((ignored, error) -> this.minecraft.execute(() -> {
+            groupBusy = false;
+            if (error != null) {
+                showNotice(tr("notice.group_action_failed"), Icon.CLOSE, Theme.DANGER);
+                return;
+            }
+            if (selectedFriendId == group.key()) chatField.box.setHint(hint(tr("chat.hint", name)));
+            showNotice(tr("notice.group_renamed", name), Icon.CHECK, Theme.SUCCESS);
+        }));
+    }
+
+    private void addGroupMember(ChatGroup group, UserDto friend) {
+        if (groupBusy) return;
+        groupBusy = true;
+        chat().addGroupMember(group.key(), friend.id()).whenComplete((ignored, error) -> this.minecraft.execute(() -> {
+            groupBusy = false;
+            if (error != null) showNotice(tr("notice.group_action_failed"), Icon.CLOSE, Theme.DANGER);
+            else showNotice(tr("notice.group_member_added", friend.name()), Icon.CHECK, Theme.SUCCESS);
+        }));
+    }
+
+    private void confirmRemoveMember(ChatGroup group, ChatGroup.Member member) {
+        openDialog(new UiDialog(tr("group.remove_member.title"), tr("group.remove_member.message", member.name(), group.name()),
+                tr("group.remove_member.confirm"), true, () -> {
+            groupBusy = true;
+            chat().removeGroupMember(group.key(), member.id()).whenComplete((ignored, error) -> this.minecraft.execute(() -> {
+                groupBusy = false;
+                if (error != null) showNotice(tr("notice.group_action_failed"), Icon.CLOSE, Theme.DANGER);
+                else showNotice(tr("notice.group_member_removed", member.name()), Icon.CHECK, Theme.TEXT_SECONDARY);
+            }));
+        }));
+    }
+
+    private void confirmLeave(ChatGroup group) {
+        Component message = group.world()
+                ? tr("group.leave.message_world", group.name())
+                : tr("group.leave.message", group.name());
+        openDialog(new UiDialog(tr("group.leave.title"), message, tr("group.leave.confirm"), true,
+                () -> chat().leaveGroup(group.key()).whenComplete((ignored, error) -> this.minecraft.execute(() -> {
+                    if (error != null) {
+                        showNotice(tr("notice.group_action_failed"), Icon.CLOSE, Theme.DANGER);
+                        return;
+                    }
+                    if (selectedFriendId == group.key()) {
+                        closeGroupView();
+                        drafts.remove(group.key());
+                        selectedFriendId = -1;
+                    }
+                    showNotice(tr("notice.group_left", group.name()), Icon.CHECK, Theme.TEXT_SECONDARY);
+                }))));
+    }
+
+    private void openGroupMenu(ChatGroup group, int x, int y) {
+        openContextMenu(new ContextMenu()
+                .header(group.name())
+                .add(trs("menu.message"), Icon.CHAT, () -> selectChat(group.key(), group.name()))
+                .add(trs(isGroupOwner(group) ? "group.manage" : "group.members"), Icon.GROUP, () -> openGroupManage(group))
+                .add(trs("group.copy_name"), Icon.COPY, () -> copyToClipboard(group.name()))
+                .separator()
+                .danger(trs("group.leave"), Icon.CLOSE, () -> confirmLeave(group)), x, y);
+    }
+
+    /** Friends sorted by name, for the group views. */
+    private List<UserDto> friendsByName() {
+        List<UserDto> sorted = new ArrayList<>(friends);
+        sorted.sort(Comparator.comparing(friend -> friend.name().toLowerCase(Locale.ROOT)));
+        return sorted;
+    }
+
+    private UserDto friendById(int id) {
+        for (UserDto friend : friends) {
+            if (friend.id() == id) return friend;
+        }
+        return null;
+    }
+
     // =====================================================================================
     // Rendering
     // =====================================================================================
@@ -1202,14 +1416,19 @@ public class SocialScreen extends UiScreen {
 
     // --- Sidebar ---
 
-    private enum RowKind {SECTION, INVITE, REQUEST, FRIEND, HERE, EMPTY, ADD}
+    private enum RowKind {SECTION, INVITE, REQUEST, FRIEND, HERE, GROUP, EMPTY, ADD}
 
-    private record Row(RowKind kind, String key, String label, int count, int accent, UserDto user, WorldInviteDto invite) {
+    private record Row(RowKind kind, String key, String label, int count, int accent, UserDto user, WorldInviteDto invite,
+                       ChatGroup group) {
+        Row(RowKind kind, String key, String label, int count, int accent, UserDto user, WorldInviteDto invite) {
+            this(kind, key, label, count, accent, user, invite, null);
+        }
+
         int height() {
             return switch (kind) {
                 case SECTION -> SECTION_H;
                 case INVITE -> INVITE_H;
-                case REQUEST, FRIEND, HERE -> FRIEND_H;
+                case REQUEST, FRIEND, HERE, GROUP -> FRIEND_H;
                 case EMPTY -> EMPTY_H;
                 case ADD -> ADD_H;
             };
@@ -1273,6 +1492,19 @@ public class SocialScreen extends UiScreen {
             for (UserDto user : here) rows.add(new Row(RowKind.HERE, null, null, 0, 0, user, null));
         });
 
+        // Group chats, most recent first; the search also finds a group by a member's name.
+        List<ChatGroup> groupList = new ArrayList<>();
+        for (ChatGroup group : chat.groups()) {
+            boolean found = matches(group.name(), q);
+            for (ChatGroup.Member member : group.members()) found |= matches(member.name(), q);
+            if (found) groupList.add(group);
+        }
+        groupList.sort(Comparator.comparingLong((ChatGroup group) -> chat.lastActivity(group.key())).reversed()
+                .thenComparing(group -> group.name().toLowerCase(Locale.ROOT)));
+        section(rows, "groups", trs("section.groups"), groupList.size(), 0, () -> {
+            for (ChatGroup group : groupList) rows.add(new Row(RowKind.GROUP, null, null, 0, 0, null, null, group));
+        });
+
         section(rows, "online", trs("section.online"), online.size(), 0, () -> {
             for (UserDto friend : online) rows.add(new Row(RowKind.FRIEND, null, null, 0, 0, friend, null));
         });
@@ -1310,6 +1542,8 @@ public class SocialScreen extends UiScreen {
         // Leaving the field ends "add mode".
         if (addHintMode && !searchField.isFocused()) addHintMode = false;
         drawButton(g, addButton, mx, my);
+        drawButton(g, groupButton, mx, my);
+        if (groupView == GroupView.CREATE) UiRender.roundBorder(g, groupButton.x, groupButton.y, groupButton.w, groupButton.h, 3, Theme.ACCENT);
         if (addHintMode) UiRender.roundBorder(g, addButton.x, addButton.y, addButton.w, addButton.h, 3, Theme.ACCENT);
 
         int listTop = headerBottom + 32;
@@ -1336,6 +1570,7 @@ public class SocialScreen extends UiScreen {
                     case REQUEST -> drawRequestRow(g, row.user(), rx, ry, rw, hovered, inList, mx, my);
                     case FRIEND -> drawFriendRow(g, row.user(), rx, ry, rw, hovered);
                     case HERE -> drawHereRow(g, row.user(), rx, ry, rw, hovered, inList, mx, my);
+                    case GROUP -> drawGroupRow(g, row.group(), rx, ry, rw, hovered);
                     case EMPTY -> drawEmptyRow(g, row.label(), rx, ry, rw);
                     case ADD -> drawAddRow(g, row.label(), rx, ry, rw, inList, mx, my);
                 }
@@ -1401,6 +1636,66 @@ public class SocialScreen extends UiScreen {
         UiRender.countBadge(g, this.font, unread, x + w - 5, y + 9);
 
         hits.add(x, y, w, FRIEND_H, (mx, my) -> selectFriend(friend), (mx, my) -> openFriendMenu(friend, mx, my));
+    }
+
+    private void drawGroupRow(Gfx g, ChatGroup group, int x, int y, int w, boolean hovered) {
+        boolean selected = group.key() == selectedFriendId;
+        float t = hover.update("group:" + group.key(), hovered);
+        int bg = selected ? Theme.SURFACE_ACTIVE : Theme.mix(Theme.SIDEBAR, Theme.SURFACE_HOVER, t);
+        if (selected || t > 0.01F) UiRender.roundRect(g, x, y + 1, w, FRIEND_H - 2, 4, bg);
+        if (selected) UiRender.roundRect(g, x, y + 7, 2, FRIEND_H - 14, 1, Theme.ACCENT);
+
+        drawGroupAvatar(g, group, x + 6, y + 4, 18, bg);
+
+        int unread = chat().unreadCount(group.key());
+        int badgeSpace = unread > 0 ? 18 : 0;
+        int textX = x + 30;
+        int textW = w - 30 - 4 - badgeSpace;
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, group.name(), textW), textX, y + 4, Theme.TEXT);
+
+        ChatMessage last = chat().lastMessage(group.key());
+        String sub;
+        if (last != null) {
+            String who = last.outgoing() ? trs("chat.you_prefix")
+                    : last.senderName() != null ? last.senderName() + ": " : "";
+            sub = who + last.previewText();
+        } else {
+            sub = memberSummary(group);
+        }
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, sub, textW), textX, y + 14,
+                unread > 0 ? Theme.TEXT_SECONDARY : Theme.TEXT_MUTED);
+        UiRender.countBadge(g, this.font, unread, x + w - 5, y + 9);
+
+        hits.add(x, y, w, FRIEND_H, (mx, my) -> selectChat(group.key(), group.name()), (mx, my) -> openGroupMenu(group, mx, my));
+    }
+
+    /** "You, Ari, Bella" (as far as it fits where it is drawn). */
+    private String memberSummary(ChatGroup group) {
+        StringBuilder text = new StringBuilder(trs("group.you"));
+        for (ChatGroup.Member member : group.members()) text.append(", ").append(member.name());
+        return text.toString();
+    }
+
+    /**
+     * Avatar of a group: the world icon for world groups, otherwise the heads of two members,
+     * one over the other's corner (like a group in a messenger).
+     */
+    private void drawGroupAvatar(Gfx g, ChatGroup group, int x, int y, int size, int bg) {
+        List<ChatGroup.Member> members = group.members();
+        if (group.world() || members.size() < 2) {
+            UiRender.roundRect(g, x, y, size, size, 3, group.world() ? 0xFF1F5130 : Theme.ACCENT_DIM);
+            Icon icon = group.world() ? Icon.WORLD : Icon.GROUP;
+            icon.drawCentered(g, x + size / 2, y + size / 2, size >= 20 ? 2 : 1, group.world() ? 0xFF7CE0A0 : Theme.ACCENT_HOVER);
+            return;
+        }
+        int small = size * 2 / 3;
+        ChatGroup.Member back = members.get(0);
+        ChatGroup.Member front = members.get(1);
+        UiRender.head(g, SkinManager.getSkin(back.name(), back.uuid()).get().texture(), x, y, small, bg);
+        int fx = x + size - small;
+        int fy = y + size - small;
+        UiRender.roundRect(g, fx - 1, fy - 1, small + 2, small + 2, 2, bg);
+        UiRender.head(g, SkinManager.getSkin(front.name(), front.uuid()).get().texture(), fx, fy, small, bg);
     }
 
     private void drawRequestRow(Gfx g, UserDto request, int x, int y, int w, boolean hovered, boolean inList, int mx, int my) {
@@ -1544,16 +1839,26 @@ public class SocialScreen extends UiScreen {
         int px = wx + sideW + 1;
         int pw = ww - sideW - 2;
         UserDto friend = selectedFriend();
+        ChatGroup group = friend == null ? selectedGroup() : null;
+        // A group that was left (or removed elsewhere) closes its views.
+        if (groupView == GroupView.MANAGE && group == null) closeGroupView();
 
-        boolean hasFriend = friend != null;
+        boolean hasFriend = (friend != null || group != null) && groupView == null;
         // The chat service changes after login; the image button comes and goes with it.
         if (composerHasImageButton != chat().supportsImages()) layoutWidgets();
         chatField.setVisible(hasFriend);
         sendButton.visible = hasFriend;
         imageButton.visible = hasFriend && composerHasImageButton && editingMessage == null;
-        inviteButton.visible = hasFriend;
+        inviteButton.visible = hasFriend && friend != null;
         moreButton.visible = hasFriend;
+        groupNameField.setVisible(groupView == GroupView.CREATE || (groupView == GroupView.MANAGE && isGroupOwner(group)));
+        groupSaveButton.visible = groupNameField.box.visible;
+        groupCloseButton.visible = groupView != null;
 
+        if (groupView != null) {
+            drawGroupView(g, px, pw, group, mx, my);
+            return;
+        }
         if (!hasFriend) {
             drawNoChatState(g, px, pw);
             return;
@@ -1564,8 +1869,24 @@ public class SocialScreen extends UiScreen {
         UiRender.alpha = saved * (0.35F + 0.65F * appear);
 
         // Header
-        boolean online = isOnline(friend.name());
         int ay = headerBottom + 7;
+        if (group != null) {
+            drawGroupHeader(g, group, px, ay);
+        } else {
+            drawFriendHeader(g, friend, px, ay);
+        }
+        drawButton(g, inviteButton, mx, my);
+        drawButton(g, moreButton, mx, my);
+        UiRender.divider(g, px, px + pw, headerBottom + CHAT_HEADER_H, Theme.DIVIDER);
+        int key = selectedFriendId;
+        String title = group != null ? group.name() : friend.name();
+
+        drawChatBody(g, px, pw, key, title, mx, my);
+        UiRender.alpha = saved;
+    }
+
+    private void drawFriendHeader(Gfx g, UserDto friend, int px, int ay) {
+        boolean online = isOnline(friend.name());
         Identifier skin = SkinManager.getSkin(friend.name(), friend.minecraft_uuid()).get().texture();
         UiRender.head(g, skin, px + 10, ay, 22, Theme.WINDOW);
         UiRender.statusDot(g, px + 30, ay + 20, 6, online ? Theme.ONLINE : Theme.OFFLINE, Theme.WINDOW);
@@ -1584,10 +1905,25 @@ public class SocialScreen extends UiScreen {
         int statusMaxW = Math.max(10, inviteButton.x - (px + 40) - 6);
         UiRender.text(g, this.font, UiRender.ellipsize(this.font, statusText, statusMaxW), px + 40, ay + 13, statusColor);
         hits.add(px + 6, ay - 3, 40 + this.font.width(name), 28, null, (cx, cy) -> openFriendMenu(friend, cx, cy));
-        drawButton(g, inviteButton, mx, my);
-        drawButton(g, moreButton, mx, my);
-        UiRender.divider(g, px, px + pw, headerBottom + CHAT_HEADER_H, Theme.DIVIDER);
+    }
 
+    /** Group avatar, name and members; a click opens the member view. */
+    private void drawGroupHeader(Gfx g, ChatGroup group, int px, int ay) {
+        drawGroupAvatar(g, group, px + 10, ay, 22, Theme.WINDOW);
+        int maxW = Math.max(10, moreButton.x - (px + 40) - 6);
+        // Bold text is a bit wider than the plain text ellipsize() measures.
+        String shown = UiRender.ellipsize(this.font, group.name(), maxW - group.name().length());
+        Component name = Component.literal(shown).withStyle(s -> s.withBold(true));
+        UiRender.text(g, this.font, name, px + 40, ay + 2, Theme.TEXT);
+        int count = group.members().size() + 1;
+        String sub = trs(count == 1 ? "group.member_count.one" : "group.member_count", count) + " · " + memberSummary(group);
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, sub, maxW), px + 40, ay + 13, Theme.TEXT_MUTED);
+        hits.add(px + 6, ay - 3, Math.min(maxW, 40 + this.font.width(name)), 28,
+                (cx, cy) -> openGroupManage(group), (cx, cy) -> openGroupMenu(group, cx, cy));
+    }
+
+    /** Messages and composer of the open conversation {@code key}. */
+    private void drawChatBody(Gfx g, int px, int pw, int key, String title, int mx, int my) {
         // Placeholder banner while there is no chat backend
         int messagesTop = headerBottom + CHAT_HEADER_H + 1;
         if (!chat().isConnected()) {
@@ -1609,7 +1945,7 @@ public class SocialScreen extends UiScreen {
         int composerY = chatField.y;
         List<ChatAttachment> attachments = pending();
         boolean showStrip = !attachments.isEmpty() || preparingImages > 0;
-        List<ChatMessage> history = chat().history(friend.id());
+        List<ChatMessage> history = chat().history(key);
         validateMessageState(history);
         boolean showBar = editingMessage != null;
         int messagesBottom = composerY - 6 - (showStrip ? ATTACH_STRIP_H : 0) - (showBar ? MESSAGE_BAR_H : 0);
@@ -1638,7 +1974,7 @@ public class SocialScreen extends UiScreen {
             int cy = chatScroll.y + chatScroll.h / 2;
             Icon.CHAT.drawCentered(g, px + pw / 2, cy - 18, 2, Theme.withAlpha(Theme.TEXT_MUTED, 0x90));
             drawCenteredBold(g, trs("chat.empty.title"), px + pw / 2, cy - 2, Theme.TEXT_SECONDARY);
-            UiRender.textCentered(g, this.font, trs("chat.empty.subtitle", friend.name()), px + pw / 2, cy + 10, Theme.TEXT_MUTED);
+            UiRender.textCentered(g, this.font, trs("chat.empty.subtitle", title), px + pw / 2, cy + 10, Theme.TEXT_MUTED);
         } else {
             chatScroll.begin(g);
             hits.clip(chatScroll.x, chatScroll.y, chatScroll.w, chatScroll.h);
@@ -1666,7 +2002,198 @@ public class SocialScreen extends UiScreen {
         chatField.draw(g, mx, my);
         if (imageButton.visible) drawButton(g, imageButton, mx, my);
         drawButton(g, sendButton, mx, my);
+    }
+
+    // --- Group views ---
+
+    private enum GroupRowKind {SECTION, YOU, MEMBER, PICK, ADD, LEAVE, EMPTY}
+
+    private record GroupRow(GroupRowKind kind, String label, UserDto friend, ChatGroup.Member member) {
+        int height() {
+            return kind == GroupRowKind.SECTION ? 16 : kind == GroupRowKind.EMPTY ? 24 : GROUP_ROW_H;
+        }
+    }
+
+    private List<GroupRow> groupRows(ChatGroup group) {
+        List<GroupRow> rows = new ArrayList<>();
+        List<UserDto> sorted = friendsByName();
+        if (groupView == GroupView.CREATE) {
+            rows.add(new GroupRow(GroupRowKind.SECTION, trs("group.pick_section", groupPicks.size(), chat().maxGroupMembers()), null, null));
+            if (sorted.isEmpty()) rows.add(new GroupRow(GroupRowKind.EMPTY, trs("group.no_friends"), null, null));
+            for (UserDto friend : sorted) rows.add(new GroupRow(GroupRowKind.PICK, null, friend, null));
+            return rows;
+        }
+        boolean owner = isGroupOwner(group);
+        rows.add(new GroupRow(GroupRowKind.SECTION, trs("group.members_section", group.members().size() + 1), null, null));
+        rows.add(new GroupRow(GroupRowKind.YOU, null, null, null));
+        for (ChatGroup.Member member : group.members()) rows.add(new GroupRow(GroupRowKind.MEMBER, null, null, member));
+        if (owner) {
+            List<UserDto> addable = sorted.stream().filter(friend -> !group.hasMember(friend.id())).toList();
+            if (!addable.isEmpty()) {
+                rows.add(new GroupRow(GroupRowKind.SECTION, trs("group.add_section"), null, null));
+                for (UserDto friend : addable) rows.add(new GroupRow(GroupRowKind.ADD, null, friend, null));
+            }
+        }
+        rows.add(new GroupRow(GroupRowKind.SECTION, "", null, null));
+        rows.add(new GroupRow(GroupRowKind.LEAVE, null, null, null));
+        return rows;
+    }
+
+    /** The "new group" or "group members" view that replaces the chat while it is open. */
+    private void drawGroupView(Gfx g, int px, int pw, ChatGroup group, int mx, int my) {
+        float appear = Anim.easeOutCubic(chatAppear.update(1.0F, 14.0F));
+        float saved = UiRender.alpha;
+        UiRender.alpha = saved * (0.35F + 0.65F * appear);
+
+        // Header
+        int ay = headerBottom + 7;
+        int textW = Math.max(10, groupCloseButton.x - (px + 40) - 6);
+        String title;
+        String subtitle;
+        if (groupView == GroupView.CREATE) {
+            UiRender.roundRect(g, px + 10, ay, 22, 22, 4, Theme.ACCENT_DIM);
+            Icon.GROUP.drawCentered(g, px + 21, ay + 11, 1, Theme.ACCENT_HOVER);
+            title = trs("group.new_title");
+            subtitle = trs("group.new_subtitle");
+        } else {
+            drawGroupAvatar(g, group, px + 10, ay, 22, Theme.WINDOW);
+            title = group.name();
+            subtitle = trs(group.world() ? "group.world_subtitle" : isGroupOwner(group) ? "group.owner_subtitle" : "group.member_subtitle");
+        }
+        String shown = UiRender.ellipsize(this.font, title, textW - title.length());
+        UiRender.text(g, this.font, Component.literal(shown).withStyle(s -> s.withBold(true)), px + 40, ay + 2, Theme.TEXT);
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, subtitle, textW), px + 40, ay + 13, Theme.TEXT_MUTED);
+        drawButton(g, groupCloseButton, mx, my);
+        UiRender.divider(g, px, px + pw, headerBottom + CHAT_HEADER_H, Theme.DIVIDER);
+
+        // Name
+        int listTop = headerBottom + CHAT_HEADER_H + 6;
+        if (groupNameField.box.visible) {
+            groupSaveButton.setLabel(tr(groupView == GroupView.CREATE ? "group.create" : "group.save"));
+            groupSaveButton.loading = groupBusy;
+            groupNameField.draw(g, mx, my);
+            drawButton(g, groupSaveButton, mx, my);
+            listTop = groupNameField.y + groupNameField.h + 6;
+        }
+
+        // Friends to pick, or members
+        List<GroupRow> rows = groupRows(group);
+        int contentH = 4;
+        for (GroupRow row : rows) contentH += row.height();
+        groupScroll.setBounds(px + 4, listTop, pw - 8, wy + wh - 6 - listTop);
+        groupScroll.setContentHeight(contentH);
+        groupScroll.update();
+        groupScroll.begin(g);
+        hits.clip(groupScroll.x, groupScroll.y, groupScroll.w, groupScroll.h);
+        boolean inList = groupScroll.contains(mx, my);
+        int rx = groupScroll.x + 6;
+        int rw = groupScroll.w - 14;
+        int ry = groupScroll.y + 2 - groupScroll.offset();
+        for (GroupRow row : rows) {
+            int h = row.height();
+            if (ry + h >= groupScroll.y && ry <= groupScroll.y + groupScroll.h) {
+                drawGroupViewRow(g, row, group, rx, ry, rw, inList, mx, my);
+            }
+            ry += h;
+        }
+        hits.clearClip();
+        groupScroll.end(g, mx, my);
         UiRender.alpha = saved;
+    }
+
+    private void drawGroupViewRow(Gfx g, GroupRow row, ChatGroup group, int x, int y, int w, boolean inList, int mx, int my) {
+        if (row.kind() == GroupRowKind.SECTION) {
+            if (!row.label().isEmpty()) {
+                UiRender.text(g, this.font, row.label().toUpperCase(Locale.ROOT), x + 2, y + 6, Theme.TEXT_MUTED);
+            }
+            return;
+        }
+        if (row.kind() == GroupRowKind.EMPTY) {
+            UiRender.textCentered(g, this.font, row.label(), x + w / 2, y + 8, Theme.TEXT_MUTED);
+            return;
+        }
+        boolean hovered = inList && UiRender.inside(mx, my, x, y, w, GROUP_ROW_H);
+        String hoverKey = "gv:" + row.kind() + ":" + (row.friend() != null ? row.friend().id() : row.member() != null ? row.member().id() : 0);
+        float t = hover.update(hoverKey, hovered);
+
+        if (row.kind() == GroupRowKind.LEAVE) {
+            int color = Theme.mix(Theme.DANGER, Theme.DANGER_HOVER, t);
+            if (t > 0.01F) UiRender.roundRect(g, x, y + 1, w, GROUP_ROW_H - 2, 4, Theme.withAlpha(Theme.DANGER, (int) (0x30 * t)));
+            Icon.CLOSE.draw(g, x + 10, y + 8, 1, color);
+            UiRender.text(g, this.font, trs("group.leave"), x + 24, y + 7, color);
+            hits.add(x, y, w, GROUP_ROW_H, () -> confirmLeave(group));
+            return;
+        }
+
+        int bg = Theme.mix(Theme.WINDOW, Theme.SURFACE_HOVER, t);
+        if (t > 0.01F) UiRender.roundRect(g, x, y + 1, w, GROUP_ROW_H - 2, 4, bg);
+        String name;
+        String uuid;
+        int userId;
+        switch (row.kind()) {
+            case YOU -> {
+                name = this.minecraft.getUser().getName();
+                uuid = this.minecraft.getUser().getProfileId() == null ? null : this.minecraft.getUser().getProfileId().toString();
+                userId = chat().myUserId();
+            }
+            case MEMBER -> {
+                name = row.member().name();
+                uuid = row.member().uuid();
+                userId = row.member().id();
+            }
+            default -> {
+                name = row.friend().name();
+                uuid = row.friend().minecraft_uuid();
+                userId = row.friend().id();
+            }
+        }
+        UiRender.head(g, SkinManager.getSkin(name, uuid).get().texture(), x + 4, y + 3, 16, bg);
+        String label = row.kind() == GroupRowKind.YOU ? trs("group.you_named", name) : name;
+        int right = x + w - 4;
+        boolean picked = row.kind() == GroupRowKind.PICK && groupPicks.contains(userId);
+
+        // Right side: checkbox, add or remove button, owner tag
+        if (row.kind() == GroupRowKind.PICK) {
+            int cb = right - 12;
+            UiRender.roundRect(g, cb, y + 5, 12, 12, 3, picked ? Theme.ACCENT : Theme.INPUT);
+            UiRender.roundBorder(g, cb, y + 5, 12, 12, 3, picked ? Theme.ACCENT_HOVER : Theme.mix(Theme.BORDER, Theme.BORDER_STRONG, t));
+            if (picked) Icon.CHECK.drawCentered(g, cb + 6, y + 11, 1, Theme.TEXT_ON_ACCENT);
+            right = cb - 4;
+            int id = userId;
+            hits.add(x, y, w, GROUP_ROW_H, () -> {
+                UiButton.playClick();
+                if (!groupPicks.remove(id)) {
+                    if (groupPicks.size() >= chat().maxGroupMembers()) {
+                        showNotice(tr("notice.group_full", chat().maxGroupMembers()), Icon.GROUP, Theme.WARNING);
+                        return;
+                    }
+                    groupPicks.add(id);
+                }
+            });
+        } else if (row.kind() == GroupRowKind.ADD) {
+            UserDto friend = row.friend();
+            miniButton(g, "gv-add:" + userId, right - 14, y + 4, Icon.PLUS, Theme.SUCCESS, trs("group.add_member"),
+                    inList, mx, my, () -> addGroupMember(group, friend));
+            right -= 18;
+        } else if (row.kind() == GroupRowKind.MEMBER && isGroupOwner(group)) {
+            ChatGroup.Member member = row.member();
+            miniButton(g, "gv-remove:" + userId, right - 14, y + 4, Icon.USER_REMOVE, Theme.DANGER, trs("group.remove_member"),
+                    inList, mx, my, () -> confirmRemoveMember(group, member));
+            right -= 18;
+        }
+        if (row.kind() == GroupRowKind.YOU || row.kind() == GroupRowKind.MEMBER) {
+            if (group.isOwner(userId)) {
+                String tag = trs("group.owner_tag");
+                int tw = this.font.width(tag) + 8;
+                UiRender.pill(g, this.font, tag, right - tw, y + 6, Theme.withAlpha(Theme.ACCENT, 0x40), Theme.ACCENT_HOVER);
+                right -= tw + 4;
+            }
+            // A friend in the group: a click opens the direct chat.
+            UserDto friend = row.kind() == GroupRowKind.MEMBER ? friendById(userId) : null;
+            if (friend != null) hits.add(x, y, right - x, GROUP_ROW_H, () -> selectFriend(friend));
+        }
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, label, right - (x + 26) - 2), x + 26, y + 7,
+                picked || row.kind() != GroupRowKind.PICK ? Theme.TEXT : Theme.TEXT_SECONDARY);
     }
 
     /** "Editing message · Esc to cancel" above the composer while an own message is edited. */
@@ -1781,7 +2308,7 @@ public class SocialScreen extends UiScreen {
     private record ChatItem(int y, int h, String day, ChatMessage message, List<FormattedCharSequence> lines,
                             int bubbleW, int bubbleH, int textTop, ImageBox images, boolean showMeta,
                             LinkPreviews.Preview preview, int cardTop, int cardW, int cardH,
-                            int[] lineStarts, int[] lineEnds, List<LinkPreviews.Link> links) {
+                            int[] lineStarts, int[] lineEnds, List<LinkPreviews.Link> links, boolean showSender) {
     }
 
     /** Wrapped title and description of a link preview card. */
@@ -1835,12 +2362,12 @@ public class SocialScreen extends UiScreen {
                 String label = day.equals(today) ? trs("chat.today")
                         : day.equals(today.minusDays(1)) ? trs("chat.yesterday")
                         : day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM));
-                items.add(new ChatItem(y, 14, label, null, null, 0, 0, 0, null, false, null, 0, 0, 0, null, null, null));
+                items.add(new ChatItem(y, 14, label, null, null, 0, 0, 0, null, false, null, 0, 0, 0, null, null, null, false));
                 y += 18;
                 previous = null;
                 previousDay = day;
             }
-            boolean grouped = previous != null && previous.outgoing() == message.outgoing()
+            boolean grouped = previous != null && message.sameSender(previous)
                     && message.timestamp() - previous.timestamp() < GROUP_WINDOW_MS;
             if (previous != null) y += grouped ? 2 : 6;
 
@@ -1878,7 +2405,7 @@ public class SocialScreen extends UiScreen {
                 bubbleW = Math.max(textW + 12, images.w() + 6);
                 bubbleH = textTop + lines.size() * 10 + 6;
             }
-            boolean lastOfGroup = next == null || next.outgoing() != message.outgoing()
+            boolean lastOfGroup = next == null || !next.sameSender(message)
                     || next.timestamp() - message.timestamp() >= GROUP_WINDOW_MS
                     || !dateOf(next.timestamp()).equals(day);
             // The first link gets a preview card under the text, once CraftShot has loaded it.
@@ -1893,13 +2420,28 @@ public class SocialScreen extends UiScreen {
             }
             // "(edited)" sits in the meta line, so edited messages always get one.
             boolean showMeta = lastOfGroup || message.edited();
-            int h = bubbleH + (showMeta ? 11 : 0);
+            // In group chats the first bubble of someone else's run says who wrote it.
+            boolean showSender = !grouped && !message.outgoing() && message.inGroup() && message.senderName() != null;
+            int h = bubbleH + (showMeta ? 11 : 0) + (showSender ? SENDER_H : 0);
             items.add(new ChatItem(y, h, null, message, lines, bubbleW, bubbleH, textTop, images, showMeta,
-                    preview, cardTop, cardW, cardH, lineStarts, lineEnds, links));
+                    preview, cardTop, cardW, cardH, lineStarts, lineEnds, links, showSender));
             y += h;
             previous = message;
         }
         return items;
+    }
+
+    /** Small head and name of the sender above a bubble in a group chat. */
+    private void drawSenderLine(Gfx g, ChatMessage message, int left, int y) {
+        String name = message.senderName();
+        UiRender.head(g, SkinManager.getSkin(name, message.senderUuid()).get().texture(), left + 1, y, 8, Theme.WINDOW);
+        UiRender.text(g, this.font, name, left + 12, y, senderColor(name));
+    }
+
+    /** A steady color per name, so the members of a group are easy to tell apart. */
+    private static int senderColor(String name) {
+        int[] palette = {0xFF8AB4FF, 0xFF7CE0A0, 0xFFFFC46B, 0xFFFF8FA3, 0xFFC79BFF, 0xFF6FD6E8, 0xFFFFA26B};
+        return palette[Math.floorMod(name.toLowerCase(Locale.ROOT).hashCode(), palette.length)];
     }
 
     private void drawDaySeparator(Gfx g, String label, int left, int right, int y) {
@@ -1911,8 +2453,10 @@ public class SocialScreen extends UiScreen {
         UiRender.textCentered(g, this.font, label, cx, y + 3, Theme.TEXT_MUTED);
     }
 
-    private void drawBubble(Gfx g, ChatItem item, int left, int right, int y, boolean inChat, int mx, int my) {
+    private void drawBubble(Gfx g, ChatItem item, int left, int right, int top, boolean inChat, int mx, int my) {
         ChatMessage message = item.message();
+        if (item.showSender()) drawSenderLine(g, message, left, top);
+        int y = item.showSender() ? top + SENDER_H : top;
         boolean out = message.outgoing();
         int bubbleH = item.bubbleH();
         int bx = out ? right - item.bubbleW() : left;
@@ -2090,6 +2634,10 @@ public class SocialScreen extends UiScreen {
             viewer = null;
             return true;
         }
+        if (groupView != null) {
+            closeGroupView();
+            return true;
+        }
         if (editingMessage != null) {
             stopEditing();
             return true;
@@ -2104,10 +2652,9 @@ public class SocialScreen extends UiScreen {
     /** Ctrl+C copies selected message text (the fields copy their own selection while focused). */
     @Override
     protected boolean onCopy() {
-        if (chatField.isFocused() || searchField.isFocused() || selMessageId == null) return false;
-        UserDto friend = selectedFriend();
-        if (friend == null) return false;
-        ChatMessage message = findMessage(chat().history(friend.id()), selMessageId);
+        if (chatField.isFocused() || searchField.isFocused() || groupNameField.isFocused() || selMessageId == null) return false;
+        if (!hasChat()) return false;
+        ChatMessage message = findMessage(chat().history(selectedFriendId), selMessageId);
         String text = message == null ? null : selectedText(message);
         if (text == null) return false;
         copyToClipboard(text);
@@ -2144,12 +2691,14 @@ public class SocialScreen extends UiScreen {
             return true;
         }
         if (button == 0) {
-            if (listScroll.mouseClicked(mx, my) || chatScroll.mouseClicked(mx, my)) return true;
+            if (listScroll.mouseClicked(mx, my) || chatScroll.mouseClicked(mx, my)
+                    || (groupView != null && groupScroll.mouseClicked(mx, my))) return true;
             if (imageButton.visible && imageButton.click(mx, my)) return true;
-            for (UiButton b : new UiButton[]{closeButton, settingsButton, addButton, sendButton, inviteButton, moreButton}) {
+            for (UiButton b : new UiButton[]{closeButton, settingsButton, addButton, groupButton, sendButton, inviteButton,
+                    moreButton, groupSaveButton, groupCloseButton}) {
                 if (b.click(mx, my)) return true;
             }
-            if (clickField(searchField, mx, my) || clickField(chatField, mx, my)) return true;
+            if (clickField(searchField, mx, my) || clickField(chatField, mx, my) || clickField(groupNameField, mx, my)) return true;
             if (beginTextSelection(mx, my)) return true;
             // Any other left click ends a text selection.
             clearTextSelection();
@@ -2167,7 +2716,7 @@ public class SocialScreen extends UiScreen {
             }
             return true;
         }
-        return listScroll.mouseDragged(my) || chatScroll.mouseDragged(my);
+        return listScroll.mouseDragged(my) || chatScroll.mouseDragged(my) || groupScroll.mouseDragged(my);
     }
 
     @Override
@@ -2183,10 +2732,12 @@ public class SocialScreen extends UiScreen {
         }
         listScroll.mouseReleased();
         chatScroll.mouseReleased();
+        groupScroll.mouseReleased();
     }
 
     @Override
     protected boolean onScroll(double mx, double my, double amount) {
+        if (groupView != null && groupScroll.scroll(mx, my, amount)) return true;
         return listScroll.scroll(mx, my, amount) || chatScroll.scroll(mx, my, amount);
     }
 
@@ -2203,13 +2754,16 @@ public class SocialScreen extends UiScreen {
                 sendChatMessage();
                 return true;
             }
+            if (groupNameField.isFocused()) {
+                if (canSubmitGroupView()) submitGroupView();
+                return true;
+            }
         }
-        UserDto friend = selectedFriend();
-        if (friend == null) return false;
+        if (!hasChat() || groupView != null) return false;
         // Arrow up in an empty composer edits the newest own message, like in most chat apps.
         if (key == InputConstants.KEY_UP && chatField.isFocused() && editingMessage == null
                 && chatField.getValue().isEmpty() && pending().isEmpty()) {
-            List<ChatMessage> history = chat().history(friend.id());
+            List<ChatMessage> history = chat().history(selectedFriendId);
             for (int i = history.size() - 1; i >= 0; i--) {
                 if (canEdit(history.get(i))) {
                     startEditing(history.get(i));

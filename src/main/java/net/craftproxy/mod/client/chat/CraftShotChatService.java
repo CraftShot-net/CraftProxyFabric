@@ -12,6 +12,7 @@ import net.minecraft.client.resources.language.I18n;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,6 +46,9 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     /** Backend validation: {@code attachments.* image|max:5120} (KiB) and at most 10 files. */
     private static final int MAX_IMAGE_BYTES = 5120 * 1024;
     private static final int MAX_IMAGES = 10;
+    /** Backend validation of {@code conversations/init}: {@code user_ids max:20}, {@code name max:100}. */
+    private static final int MAX_GROUP_MEMBERS = 20;
+    private static final int MAX_GROUP_NAME = 100;
     private static final long ACTIVE_POLL_SECONDS = 3;
     private static final long LIST_POLL_SECONDS = 15;
     /** {@code before_id} larger than any message id: the backend then returns the newest page. */
@@ -56,6 +60,8 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private final int myUserId;
     private final Map<Integer, Conversation> conversations = new ConcurrentHashMap<>();
     private final Map<Integer, String> names = new ConcurrentHashMap<>();
+    /** Group chats by {@link ChatGroup#key()}; their conversations live in {@link #conversations} under the same key. */
+    private final Map<Integer, ChatGroup> groups = new ConcurrentHashMap<>();
     private final List<Consumer<Integer>> listeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<ChatMessage>> incomingListeners = new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService poller;
@@ -123,7 +129,8 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
 
     @Override
     public String displayName(int friendId) {
-        return names.get(friendId);
+        ChatGroup group = groups.get(friendId);
+        return group != null ? group.name() : names.get(friendId);
     }
 
     @Override
@@ -319,6 +326,167 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         return MAX_IMAGES;
     }
 
+    // --- groups ---
+
+    @Override
+    public boolean supportsGroups() {
+        return true;
+    }
+
+    @Override
+    public List<ChatGroup> groups() {
+        return List.copyOf(groups.values());
+    }
+
+    @Override
+    public ChatGroup group(int key) {
+        return groups.get(key);
+    }
+
+    @Override
+    public int myUserId() {
+        return myUserId;
+    }
+
+    @Override
+    public int maxGroupMembers() {
+        return MAX_GROUP_MEMBERS;
+    }
+
+    @Override
+    public CompletableFuture<Integer> createGroup(String name, List<Integer> userIds) {
+        List<Integer> ids = userIds == null ? List.of() : userIds.stream().distinct().filter(id -> id != myUserId).toList();
+        // One other user would make the backend open the direct conversation instead.
+        if (ids.size() < 2 || ids.size() > MAX_GROUP_MEMBERS) {
+            return CompletableFuture.failedFuture(new ChatSendException(ChatSendException.Reason.FAILED, "A group needs 2 to " + MAX_GROUP_MEMBERS + " members"));
+        }
+        String groupName = trimName(name);
+        return CompletableFuture.supplyAsync(() -> {
+            Map<String, Object> body = groupName.isEmpty()
+                    ? Map.of("user_ids", ids)
+                    : Map.of("user_ids", ids, "name", groupName);
+            HttpUtils.Response raw = call(() -> api.post("/api/v2/messages/conversations/init", body));
+            InitResponse response = raw.as(InitResponse.class);
+            if (response == null || response.conversation_id() <= 0) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, "Group could not be created");
+            }
+            int key = ChatGroup.keyOf(response.conversation_id());
+            // The same members already had a group: it comes back, under the name asked for.
+            ChatGroup existing = groups.get(key);
+            if (existing != null && !groupName.isEmpty() && !groupName.equals(existing.name()) && existing.isOwner(myUserId)) {
+                call(() -> api.patch("/api/v2/messages/" + response.conversation_id() + "/name", Map.of("name", groupName)));
+            }
+            refreshListNow();
+            return key;
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> renameGroup(int key, String name) {
+        String groupName = trimName(name);
+        ChatGroup group = groups.get(key);
+        if (group == null || groupName.isEmpty()) {
+            return CompletableFuture.failedFuture(new ChatSendException(ChatSendException.Reason.FAILED, "Unknown group or empty name"));
+        }
+        return CompletableFuture.runAsync(() -> {
+            call(() -> api.patch("/api/v2/messages/" + group.conversationId() + "/name", Map.of("name", groupName)));
+            ChatGroup current = groups.get(key);
+            if (current != null) {
+                groups.put(key, new ChatGroup(key, current.conversationId(), groupName, current.ownerId(), current.world(), current.members()));
+                notifyListeners(key);
+            }
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> leaveGroup(int key) {
+        ChatGroup group = groups.get(key);
+        if (group == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return CompletableFuture.runAsync(() -> {
+            HttpUtils.Response raw = request(() -> api.post("/api/v2/messages/" + group.conversationId() + "/leave", Map.of()));
+            // 404: not a member any more anyway.
+            if (!raw.isSuccessful() && raw.status() != 404) {
+                throw new ChatSendException(failureReason(raw), "Could not leave the group (" + raw.status() + ")");
+            }
+            forgetGroup(key);
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> addGroupMember(int key, int userId) {
+        ChatGroup group = groups.get(key);
+        if (group == null) {
+            return CompletableFuture.failedFuture(new ChatSendException(ChatSendException.Reason.FAILED, "Unknown group"));
+        }
+        return CompletableFuture.runAsync(() -> {
+            call(() -> api.post("/api/v2/messages/" + group.conversationId() + "/members", Map.of("user_id", userId)));
+            refreshListNow();
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> removeGroupMember(int key, int userId) {
+        ChatGroup group = groups.get(key);
+        if (group == null) {
+            return CompletableFuture.failedFuture(new ChatSendException(ChatSendException.Reason.FAILED, "Unknown group"));
+        }
+        return CompletableFuture.runAsync(() -> {
+            call(() -> api.delete("/api/v2/messages/" + group.conversationId() + "/members/" + userId));
+            refreshListNow();
+        });
+    }
+
+    @Override
+    public CompletableFuture<Integer> syncWorldGroup(String world, List<java.util.UUID> players) {
+        List<String> uuids = players.stream().map(java.util.UUID::toString).toList();
+        return CompletableFuture.supplyAsync(() -> {
+            HttpUtils.Response raw = call(() -> api.post("/api/v2/world-groups/sync", Map.of("world", world, "players", uuids)));
+            WorldSyncResponse response = raw.as(WorldSyncResponse.class);
+            if (response == null || response.conversation_id() == null) {
+                return -1;
+            }
+            int key = ChatGroup.keyOf(response.conversation_id());
+            if (response.added() > 0 || !groups.containsKey(key)) {
+                refreshListNow();
+            }
+            return key;
+        });
+    }
+
+    private static String trimName(String name) {
+        String trimmed = name == null ? "" : name.strip();
+        return trimmed.length() > MAX_GROUP_NAME ? trimmed.substring(0, MAX_GROUP_NAME) : trimmed;
+    }
+
+    /** Runs a request; network errors become a {@link ChatSendException}. */
+    private static HttpUtils.Response request(java.util.function.Supplier<HttpUtils.Response> call) {
+        try {
+            return call.get();
+        } catch (HttpUtils.HttpUtilsException e) {
+            throw new ChatSendException(ChatSendException.Reason.FAILED, e.getMessage());
+        }
+    }
+
+    /** Like {@link #request}, but an error status fails as well. */
+    private static HttpUtils.Response call(java.util.function.Supplier<HttpUtils.Response> call) {
+        HttpUtils.Response raw = request(call);
+        if (!raw.isSuccessful()) {
+            throw new ChatSendException(failureReason(raw), "Request failed (" + raw.status() + ")");
+        }
+        return raw;
+    }
+
+    /** Reloads the conversation list on the poller thread and waits for it (members, new groups). */
+    private void refreshListNow() {
+        try {
+            poller.submit(this::pollConversations).get(10, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+            // The regular poll picks it up.
+        }
+    }
+
     @Override
     public void addListener(Consumer<Integer> listener) {
         listeners.add(listener);
@@ -469,7 +637,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         }
         // A message deleted before it was ever seen only shows up as a placeholder, without a toast.
         if (message.sender_id() != myUserId && !Boolean.TRUE.equals(message.deleted())) {
-            if (message.sender() != null && message.sender().username() != null) {
+            if (!ChatGroup.isGroupKey(friendId) && message.sender() != null && message.sender().username() != null) {
                 names.put(friendId, message.sender().username());
             }
             if (isVisible(friendId)) {
@@ -509,6 +677,9 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         Conversation existing = conversations.get(friendId);
         if (existing != null) {
             return existing;
+        }
+        if (ChatGroup.isGroupKey(friendId)) {
+            throw new ChatSendException(ChatSendException.Reason.FORBIDDEN, "Not a member of this group");
         }
 
         InitResponse response = api
@@ -621,17 +792,31 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
             }
 
             boolean pushActive = reverb != null && reverb.isConnected();
+            Set<Integer> seenGroups = new HashSet<>();
             for (ConversationDto dto : response.conversations()) {
-                if (!"private".equalsIgnoreCase(dto.type())
-                        || dto.other_users() == null
-                        || dto.other_users().size() != 1) {
+                int friendId;
+                if ("group".equalsIgnoreCase(dto.type())) {
+                    friendId = ChatGroup.keyOf(dto.id());
+                    seenGroups.add(friendId);
+                    ChatGroup group = toGroup(dto, friendId);
+                    ChatGroup previous = groups.put(friendId, group);
+                    if (!group.equals(previous)) {
+                        notifyListeners(friendId);
+                    }
+                    // Not on the first load: those groups were there before this session.
+                    if (previous == null && synced) {
+                        ChatNotifications.groupJoined(group);
+                    }
+                } else if ("private".equalsIgnoreCase(dto.type())
+                        && dto.other_users() != null
+                        && dto.other_users().size() == 1) {
+                    OtherUserDto other = dto.other_users().get(0);
+                    friendId = other.id();
+                    if (other.username() != null) {
+                        names.put(friendId, other.username());
+                    }
+                } else {
                     continue;
-                }
-
-                OtherUserDto other = dto.other_users().get(0);
-                int friendId = other.id();
-                if (other.username() != null) {
-                    names.put(friendId, other.username());
                 }
                 Conversation conversation = conversations.computeIfAbsent(friendId, id -> new Conversation(dto.id()));
 
@@ -646,7 +831,8 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                     conversation.preview = new ChatMessage(
                             latest.id() == null ? "preview" : String.valueOf(latest.id()),
                             friendId, outgoing, displayText(latest.content(), latest.has_attachments()),
-                            activity, ChatMessage.State.SENT);
+                            activity, ChatMessage.State.SENT, List.of(), 0L, false,
+                            outgoing ? null : latest.sender_name(), null);
                 }
 
                 if (isVisible(friendId)) {
@@ -664,10 +850,37 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                     fireIncoming(conversation.preview);
                 }
             }
+            // Left or removed elsewhere: the group goes away here as well.
+            for (Integer key : Set.copyOf(groups.keySet())) {
+                if (!seenGroups.contains(key)) {
+                    forgetGroup(key);
+                }
+            }
             synced = true;
         } catch (Exception ignored) {
             // Network hiccup; the next poll retries.
         }
+    }
+
+    private static ChatGroup toGroup(ConversationDto dto, int key) {
+        List<ChatGroup.Member> members = new ArrayList<>();
+        if (dto.other_users() != null) {
+            for (OtherUserDto user : dto.other_users()) {
+                members.add(new ChatGroup.Member(user.id(), user.username() == null ? "?" : user.username(), user.uuid()));
+            }
+        }
+        members.sort(Comparator.comparing(member -> member.name().toLowerCase(java.util.Locale.ROOT)));
+        return new ChatGroup(key, dto.id(), dto.name(), dto.owner_id() == null ? -1 : dto.owner_id(),
+                Boolean.TRUE.equals(dto.world()), members);
+    }
+
+    private void forgetGroup(int key) {
+        groups.remove(key);
+        conversations.remove(key);
+        if (activeFriendId == key) {
+            activeFriendId = -1;
+        }
+        notifyListeners(key);
     }
 
     private void sendReadReceipt(Conversation conversation) {
@@ -698,6 +911,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     }
 
     private ChatMessage toChatMessage(MessageDto message, int friendId) {
+        SenderDto sender = message.sender();
         return new ChatMessage(
                 String.valueOf(message.id()),
                 friendId,
@@ -707,7 +921,9 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 ChatMessage.State.SENT,
                 imageUrls(message.attachments()),
                 parseTimestamp(message.edited_at(), 0L),
-                Boolean.TRUE.equals(message.deleted())
+                Boolean.TRUE.equals(message.deleted()),
+                sender == null ? null : sender.username(),
+                sender == null ? null : sender.uuid()
         );
     }
 
@@ -778,6 +994,9 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private record InitResponse(String redirect, int conversation_id) {
     }
 
+    private record WorldSyncResponse(Integer conversation_id, int added) {
+    }
+
     private record SendResponse(boolean success, MessageDto message) {
     }
 
@@ -787,8 +1006,10 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private record ConversationsResponse(int my_id, List<ConversationDto> conversations) {
     }
 
+    /** {@code world} is missing on older backends. */
     private record ConversationDto(int id, String type, String name, int unread_count, String last_message_at,
-                                   LatestMessageDto latest_message, List<OtherUserDto> other_users) {
+                                   LatestMessageDto latest_message, List<OtherUserDto> other_users,
+                                   Integer owner_id, Boolean world) {
     }
 
     /** {@code id}, {@code sender_id} and {@code created_at} are missing on older backends. */
