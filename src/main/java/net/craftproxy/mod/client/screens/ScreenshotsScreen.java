@@ -365,13 +365,15 @@ public class ScreenshotsScreen extends UiScreen {
                 });
         if (!ScreenshotUploads.craftShotModInstalled()) {
             String url = ScreenshotUploads.uploadedUrl(shot.path().toFile());
+            // Always listed, so it is clear where uploading lives; an uploaded shot says so instead of uploading twice.
+            boolean uploadable = url == null && ClientSettings.get(Toggle.SCREENSHOT_UPLOAD);
+            menu.add(trs("upload"), Icon.UPLOAD, uploadable, trs(url != null ? "upload.done" : "upload.disabled"), () -> {
+                index = i;
+                uploadCurrent();
+            });
             if (url != null) {
                 menu.add(trs("copy_link"), Icon.COPY, () -> copyToClipboard(url));
-            } else {
-                menu.add(trs("upload"), Icon.UPLOAD, ClientSettings.get(Toggle.SCREENSHOT_UPLOAD), trs("upload.disabled"), () -> {
-                    index = i;
-                    uploadCurrent();
-                });
+                menu.add(trs("open_link"), Icon.WORLD, () -> ScreenshotUploads.openPost(url));
             }
         }
         menu.separator().danger(trs("delete"), Icon.TRASH, () -> confirmDelete(shot));
