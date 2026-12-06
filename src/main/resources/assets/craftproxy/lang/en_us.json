@@ -15,6 +15,7 @@
   "screen.craftproxy.social.section.here": "On this server",
   "screen.craftproxy.social.section.offline": "Offline",
   "screen.craftproxy.social.section.groups": "Groups",
+  "screen.craftproxy.social.section.chats": "Chats",
   "screen.craftproxy.social.group.new": "New group",
   "screen.craftproxy.social.group.unavailable": "Groups need a connection to CraftShot",
   "screen.craftproxy.social.group.name_hint": "Group name (optional)",

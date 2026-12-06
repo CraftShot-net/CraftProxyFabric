@@ -1499,20 +1499,6 @@ public class SocialScreen extends UiScreen {
         List<WorldInviteDto> invites = worldInvites.stream()
                 .filter(i -> matches(i.hostName(), q) || matches(i.worldName(), q)).toList();
         List<UserDto> pending = requests.stream().filter(r -> matches(r.name(), q)).toList();
-        List<UserDto> online = new ArrayList<>();
-        List<UserDto> offline = new ArrayList<>();
-        for (UserDto friend : friends) {
-            if (!matches(friend.name(), q)) continue;
-            (isOnline(friend.name()) ? online : offline).add(friend);
-        }
-        // Most recent conversation first, like a messenger; friends without messages by name.
-        ChatService chat = chat();
-        Comparator<UserDto> byRecent = Comparator
-                .comparingLong((UserDto friend) -> chat.lastActivity(friend.id()))
-                .reversed()
-                .thenComparing(friend -> friend.name().toLowerCase(Locale.ROOT));
-        online.sort(byRecent);
-        offline.sort(byRecent);
 
         section(rows, "invites", trs("section.invites"), invites.size(), Theme.ACCENT, () -> {
             for (WorldInviteDto invite : invites) rows.add(new Row(RowKind.INVITE, null, null, 0, 0, null, invite));
@@ -1535,25 +1521,27 @@ public class SocialScreen extends UiScreen {
             for (UserDto user : here) rows.add(new Row(RowKind.HERE, null, null, 0, 0, user, null));
         });
 
-        // Group chats, most recent first; the search also finds a group by a member's name.
-        List<ChatGroup> groupList = new ArrayList<>();
+        // Friends and groups in one list like a messenger: newest conversation on top; without
+        // messages online friends first, then by name. The search finds a group by a member's name too.
+        ChatService chat = chat();
+        List<Row> chats = new ArrayList<>();
         for (ChatGroup group : chat.groups()) {
             boolean found = matches(group.name(), q);
             for (ChatGroup.Member member : group.members()) found |= matches(member.name(), q);
-            if (found) groupList.add(group);
+            if (found) chats.add(new Row(RowKind.GROUP, null, null, 0, 0, null, null, group));
         }
-        groupList.sort(Comparator.comparingLong((ChatGroup group) -> chat.lastActivity(group.key())).reversed()
-                .thenComparing(group -> group.name().toLowerCase(Locale.ROOT)));
-        section(rows, "groups", trs("section.groups"), groupList.size(), 0, () -> {
-            for (ChatGroup group : groupList) rows.add(new Row(RowKind.GROUP, null, null, 0, 0, null, null, group));
-        });
-
-        section(rows, "online", trs("section.online"), online.size(), 0, () -> {
-            for (UserDto friend : online) rows.add(new Row(RowKind.FRIEND, null, null, 0, 0, friend, null));
-        });
-        section(rows, "offline", trs("section.offline"), offline.size(), 0, () -> {
-            for (UserDto friend : offline) rows.add(new Row(RowKind.FRIEND, null, null, 0, 0, friend, null));
-        });
+        for (UserDto friend : friends) {
+            if (matches(friend.name(), q)) chats.add(new Row(RowKind.FRIEND, null, null, 0, 0, friend, null));
+        }
+        chats.sort(Comparator.comparingLong((Row row) -> chat.lastActivity(chatKey(row))).reversed()
+                .thenComparing(row -> row.kind() == RowKind.FRIEND && !isOnline(row.user().name()))
+                .thenComparing(row -> chatName(row).toLowerCase(Locale.ROOT)));
+        // Only a heading when invites, requests or players here come first.
+        if (!rows.isEmpty() && !chats.isEmpty()) {
+            section(rows, "chats", trs("section.chats"), chats.size(), 0, () -> rows.addAll(chats));
+        } else {
+            rows.addAll(chats);
+        }
 
         if (rows.isEmpty()) {
             if (q.isEmpty()) {
@@ -1564,6 +1552,14 @@ public class SocialScreen extends UiScreen {
             }
         }
         return rows;
+    }
+
+    private static int chatKey(Row row) {
+        return row.group() != null ? row.group().key() : row.user().id();
+    }
+
+    private static String chatName(Row row) {
+        return row.group() != null ? row.group().name() : row.user().name();
     }
 
     private void section(List<Row> rows, String key, String label, int count, int accent, Runnable children) {
