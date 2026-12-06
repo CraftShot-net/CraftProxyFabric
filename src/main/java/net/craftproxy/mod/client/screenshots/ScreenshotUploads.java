@@ -1,5 +1,7 @@
 package net.craftproxy.mod.client.screenshots;
 
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.brigadier.CommandDispatcher;
@@ -31,11 +33,15 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -210,16 +216,58 @@ public final class ScreenshotUploads {
         return started ? 1 : 0;
     }
 
-    /** Uploads already done in this session, by file and content, so a second click only shows the link. */
+    /**
+     * Links of uploaded screenshots, by file name and content (date and size), so a second click only
+     * shows the link. Kept in {@code config/craftproxy-screenshot-uploads.json} so the manager still
+     * knows them after a restart; an edited or replaced file counts as not uploaded.
+     */
     private static final Map<String, String> UPLOADED = new ConcurrentHashMap<>();
     private static final Set<String> UPLOADING = ConcurrentHashMap.newKeySet();
+    private static final Path UPLOADS_FILE = FabricLoader.getInstance().getConfigDir().resolve("craftproxy-screenshot-uploads.json");
+    private static volatile boolean uploadsLoaded;
 
     private static String fileKey(File file) {
-        return file.getAbsolutePath() + "@" + file.lastModified() + "@" + file.length();
+        // No folder in the key: moving the game folder keeps the links.
+        return file.getName() + "@" + file.lastModified() + "@" + file.length();
     }
 
-    /** The CraftShot link of this exact file if it was uploaded in this session, else {@code null}. */
+    private static void loadUploads() {
+        if (uploadsLoaded) return;
+        synchronized (UPLOADED) {
+            if (uploadsLoaded) return;
+            try {
+                if (Files.isRegularFile(UPLOADS_FILE)) {
+                    JsonObject json = JsonParser.parseString(Files.readString(UPLOADS_FILE, StandardCharsets.UTF_8)).getAsJsonObject();
+                    for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
+                        if (entry.getValue().isJsonPrimitive()) UPLOADED.put(entry.getKey(), entry.getValue().getAsString());
+                    }
+                }
+            } catch (Exception e) {
+                System.err.println("[CraftProxy] Could not read the screenshot upload list: " + e.getMessage());
+            }
+            uploadsLoaded = true;
+        }
+    }
+
+    /** Writes the list next to the other settings; runs on the upload thread. */
+    private static void saveUploads() {
+        synchronized (UPLOADED) {
+            JsonObject json = new JsonObject();
+            new TreeMap<>(UPLOADED).forEach(json::addProperty);
+            try {
+                Files.createDirectories(UPLOADS_FILE.getParent());
+                Path temp = UPLOADS_FILE.resolveSibling(UPLOADS_FILE.getFileName() + ".tmp");
+                Files.writeString(temp, new GsonBuilder().setPrettyPrinting().create().toJson(json), StandardCharsets.UTF_8);
+                Files.move(temp, UPLOADS_FILE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                System.err.println("[CraftProxy] Could not save the screenshot upload list: " + e.getMessage());
+            }
+        }
+    }
+
+    /** The CraftShot link of this exact file if it was uploaded from this client, else {@code null}. */
     public static String uploadedUrl(File file) {
+        loadUploads();
         return UPLOADED.get(fileKey(file));
     }
 
@@ -242,6 +290,7 @@ public final class ScreenshotUploads {
             onError.accept(tr("screenshot.missing"));
             return false;
         }
+        loadUploads();
         String key = fileKey(file);
         String done = UPLOADED.get(key);
         if (done != null) {
@@ -264,6 +313,7 @@ public final class ScreenshotUploads {
             try {
                 String url = send(file, token, serverIp);
                 UPLOADED.put(key, url);
+                saveUploads();
                 Minecraft.getInstance().execute(() -> onSuccess.accept(url));
             } catch (Exception e) {
                 System.err.println("[CraftProxy] Screenshot upload failed: " + e.getMessage());
