@@ -17,12 +17,19 @@ import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiRender;
 import net.craftproxy.mod.client.ui.UiScreen;
+import net.craftproxy.mod.client.voice.MicCapture;
+import net.craftproxy.mod.client.voice.Microphones;
+import net.craftproxy.mod.client.voice.VoicePlayer;
+import net.craftproxy.mod.client.voice.VoiceSettings;
+import net.craftproxy.mod.client.voice.Wav;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.util.FormattedCharSequence;
 
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -38,7 +45,9 @@ public class SettingsScreen extends UiScreen {
         NOTIFICATIONS("notifications", Icon.BELL, Toggle.MESSAGE_TOASTS, Toggle.WORLD_INVITE_TOASTS, Toggle.CRAFTSHOT_TOASTS, Toggle.DESKTOP_NOTIFICATIONS, Toggle.TASKBAR_BADGE),
         COSMETICS("cosmetics", Icon.CAPE, Toggle.SHOW_OWN_CAPE, Toggle.SHOW_OWN_NAMETAG, Toggle.SHOW_OTHER_CAPES, Toggle.SHOW_OTHER_BADGES),
         SCREENSHOTS("screenshots", Icon.CAMERA, Toggle.SCREENSHOT_MANAGER_LINK, Toggle.SCREENSHOT_UPLOAD),
-        INTERFACE("interface", Icon.GRID, Toggle.MENU_BUTTONS, Toggle.COMPACT_MENU_BUTTONS),
+        INTERFACE("interface", Icon.GRID, Toggle.MENU_BUTTONS, Toggle.COMPACT_MENU_BUTTONS, Toggle.CALL_OVERLAY),
+        /** No toggles: microphone choice and test, drawn by {@link #drawVoiceContent}. */
+        VOICE("voice", Icon.MIC),
         UPDATES("updates", Icon.RESET, Toggle.AUTO_UPDATE);
 
         final String key;
@@ -75,6 +84,17 @@ public class SettingsScreen extends UiScreen {
     private final Anim.Group<String> hover = new Anim.Group<>();
     private final Anim.Group<Toggle> switches = new Anim.Group<>();
     private final Anim categoryIndicator = new Anim();
+
+    // --- Voice ---
+    private static final int TEST_MS = 5000;
+    private static final String TEST_KEY = "craftproxy:mic-test";
+    private static final int DEVICE_ROW_H = 20;
+    /** Capture devices; {@code null} stands for the system default. */
+    private final List<String> devices = new ArrayList<>();
+    private MicCapture testCapture;
+    /** Threshold slider: where it was drawn, and whether the mouse drags it. */
+    private int gateX, gateW;
+    private boolean gateDrag;
 
     public SettingsScreen(Screen parent) {
         super(tr("title"));
@@ -126,6 +146,12 @@ public class SettingsScreen extends UiScreen {
     @Override
     public void onClose() {
         ClientCompat.setScreen(parent);
+    }
+
+    @Override
+    public void removed() {
+        super.removed();
+        stopTest();
     }
 
     @Override
@@ -203,7 +229,9 @@ public class SettingsScreen extends UiScreen {
             hits.add(x, y, w, CATEGORY_H - 2, () -> {
                 if (category != activeCategory) {
                     UiButton.playClick();
+                    if (activeCategory == Category.VOICE) stopTest();
                     activeCategory = category;
+                    if (category == Category.VOICE) refreshDevices();
                     scroll.scrollToTop();
                 }
             });
@@ -240,6 +268,10 @@ public class SettingsScreen extends UiScreen {
     private void drawContent(Gfx g, int mx, int my) {
         Component title = tr("category." + activeCategory.key).withStyle(s -> s.withBold(true));
         UiRender.text(g, this.font, title, contentX + 2, contentY + 2, Theme.TEXT);
+        if (activeCategory == Category.VOICE) {
+            drawVoiceContent(g, mx, my);
+            return;
+        }
 
         int top = contentY + 18;
         scroll.setBounds(contentX, top, contentW, contentY + contentH - top);
@@ -262,6 +294,171 @@ public class SettingsScreen extends UiScreen {
             }
             y += h + ROW_GAP;
         }
+        hits.clearClip();
+        scroll.end(g, mx, my);
+    }
+
+    // --- Voice: microphone choice and test ---
+
+    private void refreshDevices() {
+        devices.clear();
+        devices.add(null);
+        devices.addAll(Microphones.list());
+    }
+
+    private void stopTest() {
+        if (testCapture != null) {
+            testCapture.close();
+            testCapture = null;
+        }
+        if (VoicePlayer.isPlaying(TEST_KEY)) VoicePlayer.stop();
+    }
+
+    private void startTest() {
+        stopTest();
+        try {
+            testCapture = MicCapture.start(TEST_MS);
+        } catch (IOException e) {
+            showNotice(tr("voice.mic_unavailable"), Icon.MIC, Theme.DANGER);
+        }
+    }
+
+    private void drawVoiceContent(Gfx g, int mx, int my) {
+        // The test records a few seconds and then plays them back.
+        if (testCapture != null && !testCapture.running()) {
+            short[] samples = testCapture.finish();
+            testCapture = null;
+            VoicePlayer.play(TEST_KEY, new Wav.Clip(samples, MicCapture.SAMPLE_RATE));
+        }
+        if (devices.isEmpty()) refreshDevices();
+
+        int top = contentY + 18;
+        scroll.setBounds(contentX, top, contentW, contentY + contentH - top);
+        int rowW = contentW - 6;
+        int textW = rowW - 20;
+        List<FormattedCharSequence> testText = this.font.split(tr("voice.test.description"), textW - 70);
+        List<FormattedCharSequence> outputText = this.font.split(tr("voice.output.description"), textW);
+        int testH = 10 + 10 + testText.size() * 10 + 4 + 10 + 8;
+        List<FormattedCharSequence> gateText = this.font.split(tr("voice.activation.description"), textW);
+        int gateH = 10 + 10 + gateText.size() * 10 + 4 + 14 + 8;
+        int outputH = 10 + 10 + outputText.size() * 10 + 6;
+        int total = 12 + devices.size() * (DEVICE_ROW_H + 2) + 8 + testH + ROW_GAP + gateH + ROW_GAP + outputH;
+        scroll.setContentHeight(total);
+        scroll.update();
+
+        scroll.begin(g);
+        hits.clip(scroll.x, scroll.y, scroll.w, scroll.h);
+        boolean inList = scroll.contains(mx, my);
+        int x = contentX;
+        int y = top + 1 - scroll.offset();
+
+        UiRender.text(g, this.font, trs("voice.input").toUpperCase(Locale.ROOT), x + 2, y, Theme.TEXT_MUTED);
+        y += 12;
+        String setting = Microphones.selectedSetting();
+        boolean settingMissing = setting != null && !devices.contains(setting);
+        for (String device : devices) {
+            boolean picked = device == null ? (setting == null || settingMissing) : device.equals(setting);
+            boolean hovered = inList && UiRender.inside(mx, my, x, y, rowW, DEVICE_ROW_H);
+            float t = hover.update("mic:" + device, hovered && !picked);
+            int bg = picked ? Theme.SURFACE_ACTIVE : Theme.mix(Theme.SURFACE, Theme.SURFACE_HOVER, t);
+            UiRender.card(g, x, y, rowW, DEVICE_ROW_H, 4, bg, picked ? Theme.ACCENT : Theme.BORDER);
+            // Radio dot
+            UiRender.roundRect(g, x + 8, y + 6, 8, 8, 4, picked ? Theme.ACCENT : Theme.BORDER_STRONG);
+            if (picked) UiRender.roundRect(g, x + 10, y + 8, 4, 4, 2, Theme.TEXT_ON_ACCENT);
+            String label = device == null
+                    ? trs("voice.default", Microphones.displayName(Microphones.systemDefault()))
+                    : Microphones.displayName(device);
+            UiRender.text(g, this.font, UiRender.ellipsize(this.font, label, rowW - 30), x + 22, y + 6, picked ? Theme.TEXT : Theme.TEXT_SECONDARY);
+            if (!picked) {
+                hits.add(x, y, rowW, DEVICE_ROW_H, () -> {
+                    UiButton.playClick();
+                    Microphones.select(device);
+                    if (testCapture != null) startTest();
+                });
+            }
+            y += DEVICE_ROW_H + 2;
+        }
+        if (devices.size() == 1) {
+            UiRender.text(g, this.font, trs("voice.no_devices"), x + 2, y + 2, Theme.WARNING);
+        }
+        y += 8;
+
+        // Test card: title, description, button and a level meter
+        UiRender.card(g, x, y, rowW, testH, 5, Theme.SURFACE, Theme.BORDER);
+        UiRender.text(g, this.font, tr("voice.test").withStyle(st -> st.withBold(true)), x + 10, y + 9, Theme.TEXT);
+        int ly = y + 21;
+        for (FormattedCharSequence line : testText) {
+            UiRender.text(g, this.font, line, x + 10, ly, Theme.TEXT_SECONDARY);
+            ly += 10;
+        }
+        boolean recordingTest = testCapture != null;
+        boolean playingTest = VoicePlayer.isPlaying(TEST_KEY);
+        String buttonLabel = trs(recordingTest || playingTest ? "voice.test.stop" : "voice.test.start");
+        int bw = this.font.width(buttonLabel) + 16;
+        int bx = x + rowW - 10 - bw, by = y + 8;
+        boolean buttonHovered = inList && UiRender.inside(mx, my, bx, by, bw, 16);
+        int buttonColor = recordingTest || playingTest ? Theme.DANGER : Theme.ACCENT;
+        UiRender.roundRect(g, bx, by, bw, 16, 3, buttonHovered ? Theme.mix(buttonColor, 0xFFFFFFFF, 0.12F) : buttonColor);
+        UiRender.textCentered(g, this.font, buttonLabel, bx + bw / 2, by + 4, Theme.TEXT_ON_ACCENT);
+        hits.add(bx, by, bw, 16, () -> {
+            UiButton.playClick();
+            if (testCapture != null || VoicePlayer.isPlaying(TEST_KEY)) stopTest();
+            else startTest();
+        });
+
+        int meterY = ly + 4;
+        int meterW = rowW - 20;
+        float level = recordingTest ? (float) Math.sqrt(testCapture.level()) : 0.0F;
+        float progress = recordingTest ? Math.min(1.0F, testCapture.recordedMs() / (float) TEST_MS)
+                : playingTest ? VoicePlayer.progress(TEST_KEY) : 0.0F;
+        UiRender.roundRect(g, x + 10, meterY, meterW, 6, 3, Theme.INPUT);
+        int levelW = Math.round(meterW * level);
+        if (levelW > 0) UiRender.roundRect(g, x + 10, meterY, levelW, 6, 3, level > 0.85F ? Theme.WARNING : Theme.SUCCESS);
+        // Thin line under the meter: recording, then playback progress.
+        UiRender.fill(g, x + 10, meterY + 8, x + 10 + Math.round(meterW * progress), meterY + 9, recordingTest ? Theme.DANGER : Theme.ACCENT);
+        String status = recordingTest ? trs("voice.test.recording", (TEST_MS - testCapture.recordedMs() + 999) / 1000)
+                : playingTest ? trs("voice.test.playing") : "";
+        if (!status.isEmpty()) UiRender.textRight(g, this.font, status, x + rowW - 10, meterY - 10, recordingTest ? Theme.DANGER_HOVER : Theme.ACCENT_HOVER);
+        y += testH + ROW_GAP;
+
+        // Voice activation: the threshold on a dB scale; during the test the live level runs under it
+        UiRender.card(g, x, y, rowW, gateH, 5, Theme.SURFACE, Theme.BORDER);
+        UiRender.text(g, this.font, tr("voice.activation").withStyle(st -> st.withBold(true)), x + 10, y + 9, Theme.TEXT);
+        int threshold = VoiceSettings.thresholdDb();
+        UiRender.textRight(g, this.font, threshold + " dB", x + rowW - 10, y + 9, Theme.TEXT_SECONDARY);
+        ly = y + 21;
+        for (FormattedCharSequence line : gateText) {
+            UiRender.text(g, this.font, line, x + 10, ly, Theme.TEXT_SECONDARY);
+            ly += 10;
+        }
+        int gx = x + 10, gy = ly + 4, gw = rowW - 20;
+        gateX = gx;
+        gateW = gw;
+        float range = VoiceSettings.MAX_DB - VoiceSettings.MIN_DB;
+        int tx = gx + Math.round(gw * (threshold - VoiceSettings.MIN_DB) / range);
+        // Below the threshold stays silent (dim), above it is sent (green)
+        UiRender.roundRect(g, gx, gy + 3, gw, 8, 4, Theme.INPUT);
+        float liveDb = recordingTest ? VoiceSettings.toDb(testCapture.level()) : VoiceSettings.MIN_DB;
+        int lx = gx + Math.round(gw * (liveDb - VoiceSettings.MIN_DB) / range);
+        if (lx > gx) UiRender.roundRect(g, gx, gy + 3, lx - gx, 8, 4, liveDb >= threshold ? Theme.SUCCESS : Theme.TEXT_MUTED);
+        UiRender.fill(g, tx - 1, gy, tx + 1, gy + 14, Theme.TEXT);
+        boolean gateHovered = inList && UiRender.inside(mx, my, gx - 3, gy - 2, gw + 6, 18);
+        if (gateHovered) showTooltip(trs("voice.activation.tooltip"));
+        hits.add(gx - 3, gy - 2, gw + 6, 18, (cx, cy) -> {
+            gateDrag = true;
+            setGate(cx);
+        }, null);
+        y += gateH + ROW_GAP;
+
+        // Output: Minecraft already lets the player pick it
+        UiRender.card(g, x, y, rowW, outputH, 5, Theme.SURFACE, Theme.BORDER);
+        UiRender.text(g, this.font, tr("voice.output").withStyle(st -> st.withBold(true)), x + 10, y + 9, Theme.TEXT);
+        ly = y + 21;
+        for (FormattedCharSequence line : outputText) {
+            UiRender.text(g, this.font, line, x + 10, ly, Theme.TEXT_SECONDARY);
+            ly += 10;
+        }
+
         hits.clearClip();
         scroll.end(g, mx, my);
     }
@@ -334,11 +531,21 @@ public class SettingsScreen extends UiScreen {
 
     @Override
     protected boolean onMouseDragged(double mx, double my, int button) {
+        if (gateDrag) {
+            setGate(mx);
+            return true;
+        }
         return scroll.mouseDragged(my);
+    }
+
+    private void setGate(double mx) {
+        float t = (float) Math.max(0, Math.min(1, (mx - gateX) / Math.max(1, gateW)));
+        VoiceSettings.setThresholdDb(Math.round(VoiceSettings.MIN_DB + t * (VoiceSettings.MAX_DB - VoiceSettings.MIN_DB)));
     }
 
     @Override
     protected void onMouseReleased(double mx, double my, int button) {
+        gateDrag = false;
         scroll.mouseReleased();
     }
 

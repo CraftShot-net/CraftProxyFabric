@@ -39,6 +39,11 @@ import net.craftproxy.mod.client.ui.UiRender;
 import net.craftproxy.mod.client.ui.UiScreen;
 import net.craftproxy.mod.client.ui.UiTextField;
 import net.craftproxy.mod.client.utils.SkinManager;
+import net.craftproxy.mod.client.voice.CallSession;
+import net.craftproxy.mod.client.voice.Calls;
+import net.craftproxy.mod.client.voice.MicCapture;
+import net.craftproxy.mod.client.voice.VoicePlayer;
+import net.craftproxy.mod.client.voice.Wav;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
@@ -158,6 +163,13 @@ public class SocialScreen extends UiScreen {
     private static final int THUMB_MAX_W = 150;
     private static final int THUMB_MAX_H = 110;
     private static final int TILE = 54;
+    /** Voice message player inside a bubble. */
+    private static final int VOICE_W = 130;
+    private static final int VOICE_H = 20;
+    /** Shorter recordings are a slip of the mouse, not a message. */
+    private static final int MIN_VOICE_MS = 500;
+    /** Bar under the chat header while a call or ring is going on. */
+    private static final int CALL_H = 30;
     /** Files larger than this are not even read (the upload limit is far lower). */
     private static final long MAX_IMAGE_FILE_BYTES = 64L * 1024 * 1024;
     private static final long GROUP_WINDOW_MS = 3 * 60 * 1000L;
@@ -249,6 +261,14 @@ public class SocialScreen extends UiScreen {
     private UiButton sendButton;
     private UiButton imageButton;
     private UiButton emojiButton;
+    private UiButton micButton;
+    private UiButton callButton;
+    /** Member under the mouse in the call bar: the mouse wheel changes their volume. */
+    private int hoverCallMember = -1;
+    /** Voice message being recorded for the conversation {@link #recordingKey}. */
+    private MicCapture recording;
+    private int recordingKey = -1;
+    private boolean composerHasMic;
     private UiButton inviteButton;
     private UiButton moreButton;
     private UiTextField groupNameField;
@@ -324,13 +344,20 @@ public class SocialScreen extends UiScreen {
                     return findFriend(name) != null ? trs("add.tooltip_open", name) : trs("add.tooltip_name", name);
                 });
         sendButton = UiButton.icon(Icon.SEND, UiButton.Style.PRIMARY, trs("chat.send"), this::sendChatMessage)
-                .enabledWhen(() -> !uploading && preparingImages == 0
-                        && (!chatField.getValue().isBlank() || !pending().isEmpty()));
+                .enabledWhen(() -> recording != null || (!uploading && preparingImages == 0
+                        && (!chatField.getValue().isBlank() || !pending().isEmpty())));
         imageButton = UiButton.icon(Icon.IMAGE, UiButton.Style.GHOST, null, this::pickImages)
                 .enabledWhen(() -> !uploading && pending().size() < chat().maxImages())
                 .tooltip(() -> trs("chat.attach.tooltip"));
         emojiButton = UiButton.icon(Icon.SMILE, UiButton.Style.GHOST, null, this::toggleComposerEmoji)
                 .tooltip(() -> trs("emoji.tooltip"));
+        callButton = UiButton.icon(Icon.PHONE, UiButton.Style.SECONDARY, null, () -> {
+            String title = chatTitle();
+            if (hasChat() && title != null) Calls.start(selectedFriendId, title);
+        }).enabledWhen(() -> !Calls.connecting()).tooltip(() -> trs("call.start"));
+        micButton = UiButton.icon(Icon.MIC, UiButton.Style.GHOST, null, this::startRecording)
+                .enabledWhen(() -> !uploading)
+                .tooltip(() -> trs("chat.voice.record"));
         inviteButton = new UiButton(tr("invite.button"), Icon.WORLD, UiButton.Style.PRIMARY, () -> {
             UserDto friend = selectedFriend();
             if (friend != null) inviteFriend(friend);
@@ -383,9 +410,11 @@ public class SocialScreen extends UiScreen {
         composerHasImageButton = chat().supportsImages();
         int fieldX = px + 10 + (composerHasImageButton ? 24 : 0);
         imageButton.bounds(px + 10, composerY, 20, COMPOSER_H);
-        chatField.setBounds(fieldX, composerY, px + pw - 10 - 26 - 22 - fieldX, COMPOSER_H);
+        composerHasMic = chat().supportsVoice();
+        chatField.setBounds(fieldX, composerY, px + pw - 10 - 26 - 22 - (composerHasMic ? 22 : 0) - fieldX, COMPOSER_H);
         sendButton.bounds(px + pw - 10 - 22, composerY, 22, COMPOSER_H);
         emojiButton.bounds(sendButton.x - 22, composerY, 20, COMPOSER_H);
+        micButton.bounds(emojiButton.x - 22, composerY, 20, COMPOSER_H);
 
         groupCloseButton.bounds(px + pw - 26, headerBottom + 9, 18, 18);
         int saveW = Math.max(UiButton.widthFor(this.font, tr("group.create"), Icon.CHECK),
@@ -436,6 +465,8 @@ public class SocialScreen extends UiScreen {
         pendingShare = null;
         pendingShareText = null;
         emojiPicker.close();
+        cancelRecording();
+        VoicePlayer.stop();
     }
 
     private static <T> void replace(List<T> target, List<T> fresh) {
@@ -704,6 +735,7 @@ public class SocialScreen extends UiScreen {
         }
         stopEditing();
         clearTextSelection();
+        cancelRecording();
         if (selectedFriendId >= 0) drafts.put(selectedFriendId, chatField.getValue());
         selectedFriendId = key;
         chatField.setVisible(true);
@@ -766,6 +798,10 @@ public class SocialScreen extends UiScreen {
     }
 
     private void sendChatMessage() {
+        if (recording != null) {
+            finishRecording();
+            return;
+        }
         if (editingMessage != null) {
             saveEdit();
             return;
@@ -810,6 +846,269 @@ public class SocialScreen extends UiScreen {
         }));
     }
 
+    // --- Calls ---
+
+    private int headerButtonsLeft() {
+        int x = moreButton.x;
+        if (inviteButton.visible) x = inviteButton.x;
+        if (callButton != null && callButton.visible) x = callButton.x;
+        return x;
+    }
+
+    /** Name and UUID of a CraftShot user in the call: the player, a friend or a group member. */
+    private String[] callMember(int userId) {
+        CallSession call = Calls.session();
+        if (call != null && userId == call.myUserId()) return new String[]{this.minecraft.getUser().getName(), null};
+        for (UserDto friend : friends) {
+            if (friend.id() == userId) return new String[]{friend.name(), friend.minecraft_uuid()};
+        }
+        for (ChatGroup group : chat().groups()) {
+            for (ChatGroup.Member member : group.members()) {
+                if (member.id() == userId) return new String[]{member.name(), member.uuid()};
+            }
+        }
+        return new String[]{"?", null};
+    }
+
+    /** Round button of the call bar; {@code slash} strikes the icon through (muted, deafened). */
+    private void callBarButton(Gfx g, String key, int x, int y, Icon icon, int color, boolean slash, String tooltip,
+                               int mx, int my, Runnable action) {
+        boolean hovered = UiRender.inside(mx, my, x, y, 18, 18);
+        float t = hover.update(key, hovered);
+        UiRender.roundRect(g, x, y, 18, 18, 9, Theme.mix(color, 0xFFFFFFFF, 0.15F * t));
+        icon.drawCentered(g, x + 9, y + 9, 1, Theme.TEXT_ON_ACCENT);
+        if (slash) Icon.SLASH.drawCentered(g, x + 9, y + 9, 1, Theme.DANGER_HOVER);
+        if (hovered) showTooltip(tooltip);
+        hits.add(x, y, 18, 18, () -> {
+            UiButton.playClick();
+            action.run();
+        });
+    }
+
+    /**
+     * The call bar above the messages: the call of this chat (members, time, mute, deafen, hang up),
+     * a ring (accept, decline) or a call in another chat (open, hang up). Returns whether it drew one.
+     */
+    private boolean drawCallBar(Gfx g, int x, int y, int w, int key, int mx, int my) {
+        hoverCallMember = -1;
+        Calls.Ring ring = Calls.ring(key) != null ? Calls.ring(key) : Calls.latestRing();
+        boolean here = Calls.inCall(key);
+        boolean elsewhere = !here && Calls.activeKey() >= 0;
+        String notice = Calls.notice();
+        if (!here && ring == null && !elsewhere && notice == null) return false;
+
+        int border = here ? Theme.withAlpha(Theme.SUCCESS, 0x90) : ring != null ? Theme.withAlpha(Theme.ACCENT, 0xB0) : Theme.BORDER;
+        UiRender.card(g, x, y, w, CALL_H, 5, Theme.SURFACE, border);
+        int right = x + w - 6;
+        int by = y + (CALL_H - 18) / 2;
+
+        if (here) {
+            CallSession call = Calls.session();
+            right -= 18;
+            callBarButton(g, "call:hangup", right, by, Icon.PHONE, Theme.DANGER, false, trs("call.hang_up"), mx, my, Calls::hangUp);
+            if (call != null) {
+                right -= 22;
+                callBarButton(g, "call:deafen", right, by, Icon.HEADPHONES, call.deafened() ? Theme.SURFACE_ACTIVE : Theme.BORDER_STRONG,
+                        call.deafened(), trs(call.deafened() ? "call.undeafen" : "call.deafen"), mx, my, Calls::toggleDeafen);
+                right -= 22;
+                callBarButton(g, "call:mute", right, by, Icon.MIC, call.muted() ? Theme.SURFACE_ACTIVE : Theme.BORDER_STRONG,
+                        call.muted() || call.deafened(), trs(call.muted() ? "call.unmute" : "call.mute"), mx, my, Calls::toggleMute);
+            }
+            // Members: heads with a green ring while they speak
+            int hx = x + 7;
+            if (call != null) {
+                java.util.List<Integer> ids = new ArrayList<>(call.members());
+                ids.sort(Comparator.naturalOrder());
+                for (int id : ids) {
+                    if (hx + 16 > right - 90) break;
+                    String[] who = callMember(id);
+                    boolean speaking = call.speaking(id);
+                    if (speaking) UiRender.roundRect(g, hx - 2, y + 5, 20, 20, 4, Theme.SUCCESS);
+                    UiRender.head(g, SkinManager.getSkin(who[0], who[1]).get().texture(), hx, y + 7, 16, Theme.SURFACE);
+                    if (UiRender.inside(mx, my, hx - 2, y + 5, 20, 20)) {
+                        if (id != call.myUserId()) {
+                            hoverCallMember = id;
+                            showTooltip(trs("call.member_volume", who[0], Math.round(call.volume(id) * 100)));
+                        } else {
+                            showTooltip(who[0]);
+                        }
+                    }
+                    hx += 22;
+                }
+            }
+            String status;
+            int color = Theme.TEXT_SECONDARY;
+            if (Calls.connecting() || call == null || call.state() == CallSession.State.CONNECTING) {
+                status = trs("call.connecting");
+            } else if (call.state() == CallSession.State.RECONNECTING) {
+                status = trs("call.reconnecting");
+                color = Theme.WARNING;
+            } else if (call.micError() != null) {
+                status = trs("call.no_mic");
+                color = Theme.DANGER_HOVER;
+            } else if (Calls.waitingForAnswer() && call.members().size() <= 1) {
+                status = trs("call.ringing");
+            } else {
+                long seconds = (System.currentTimeMillis() - Calls.startedAt()) / 1000;
+                status = formatDuration((int) (seconds * 1000)) + (call.pingMs() >= 0 ? "  ·  " + call.pingMs() + " ms" : "");
+                color = Theme.SUCCESS_HOVER;
+            }
+            int sx = Math.max(hx + 4, x + 8);
+            UiRender.text(g, this.font, UiRender.ellipsize(this.font, status, right - 6 - sx), sx, y + 11, color);
+            return true;
+        }
+
+        if (ring != null) {
+            right -= 18;
+            callBarButton(g, "call:decline", right, by, Icon.CLOSE, Theme.DANGER, false, trs("call.decline"), mx, my,
+                    () -> Calls.decline(ring.key()));
+            right -= 22;
+            callBarButton(g, "call:accept", right, by, Icon.PHONE, Theme.SUCCESS, false, trs("call.accept"), mx, my, () -> {
+                if (ring.key() != selectedFriendId) selectChat(ring.key(), ring.title());
+                Calls.accept(ring.key());
+            });
+            boolean blink = (System.currentTimeMillis() / 600) % 2 == 0;
+            UiRender.head(g, SkinManager.getSkin(ring.callerName(), ring.callerUuid()).get().texture(), x + 7, y + 7, 16, Theme.SURFACE);
+            if (blink) UiRender.roundBorder(g, x + 5, y + 5, 20, 20, 4, Theme.ACCENT);
+            String text = ring.group() && ring.chatName() != null
+                    ? trs("call.incoming_group", ring.callerName(), ring.chatName())
+                    : trs("call.incoming", ring.callerName());
+            UiRender.text(g, this.font, UiRender.ellipsize(this.font, text, right - 8 - (x + 30)), x + 30, y + 11, Theme.TEXT);
+            return true;
+        }
+
+        if (elsewhere) {
+            right -= 18;
+            callBarButton(g, "call:hangup", right, by, Icon.PHONE, Theme.DANGER, false, trs("call.hang_up"), mx, my, Calls::hangUp);
+            right -= 22;
+            int activeKey = Calls.activeKey();
+            callBarButton(g, "call:open", right, by, Icon.CHAT, Theme.ACCENT, false, trs("call.open"), mx, my,
+                    () -> selectChat(activeKey, Calls.title()));
+            Icon.PHONE.drawCentered(g, x + 14, y + CALL_H / 2, 1, Theme.SUCCESS);
+            String text = trs("call.elsewhere", Calls.title());
+            UiRender.text(g, this.font, UiRender.ellipsize(this.font, text, right - 8 - (x + 26)), x + 26, y + 11, Theme.TEXT_SECONDARY);
+            return true;
+        }
+
+        Icon.PHONE.drawCentered(g, x + 14, y + CALL_H / 2, 1, Theme.TEXT_MUTED);
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, notice, w - 34), x + 26, y + 11, Theme.TEXT_MUTED);
+        return true;
+    }
+
+    // --- Voice messages ---
+
+    private void startRecording() {
+        if (!hasChat() || recording != null || uploading || !chat().supportsVoice()) return;
+        VoicePlayer.stop();
+        try {
+            recording = MicCapture.start(chat().maxVoiceMs());
+            recordingKey = selectedFriendId;
+        } catch (IOException e) {
+            showNotice(tr("notice.mic_unavailable"), Icon.MIC, Theme.DANGER);
+        }
+    }
+
+    private void cancelRecording() {
+        if (recording == null) return;
+        recording.close();
+        recording = null;
+    }
+
+    /** Stops the recording and sends it to the conversation it was recorded for. */
+    private void finishRecording() {
+        if (recording == null) return;
+        short[] samples = recording.finish();
+        recording = null;
+        int key = recordingKey;
+        int durationMs = (int) (samples.length * 1000L / MicCapture.SAMPLE_RATE);
+        if (durationMs < MIN_VOICE_MS) {
+            showNotice(tr("notice.voice_too_short"), Icon.MIC, Theme.WARNING);
+            return;
+        }
+        byte[] wav = Wav.encode(samples, MicCapture.SAMPLE_RATE);
+        uploading = true;
+        scrollChatToBottom = true;
+        chat().sendVoice(key, wav, durationMs).whenComplete((message, error) -> this.minecraft.execute(() -> {
+            uploading = false;
+            if (error != null) {
+                scrollChatToBottom = false;
+                showSendFailure(ChatSendException.reasonOf(error), true);
+            }
+        }));
+    }
+
+    private static String formatDuration(int ms) {
+        int seconds = Math.max(0, ms) / 1000;
+        return seconds / 60 + ":" + String.format(Locale.ROOT, "%02d", seconds % 60);
+    }
+
+    /** Replaces the text field while recording: blinking dot, time, live level and a discard button. */
+    private void drawRecordingBar(Gfx g, int x, int y, int w, int h, int mx, int my) {
+        if (!recording.running()) {
+            // Reached the length limit: send what is there.
+            finishRecording();
+            return;
+        }
+        UiRender.card(g, x, y, w, h, 3, Theme.INPUT, Theme.withAlpha(Theme.DANGER, 0xA0));
+        boolean blink = (System.currentTimeMillis() / 500) % 2 == 0;
+        UiRender.roundRect(g, x + 7, y + h / 2 - 3, 6, 6, 3, blink ? Theme.DANGER : Theme.withAlpha(Theme.DANGER, 0x60));
+        String time = formatDuration(recording.recordedMs()) + " / " + formatDuration(chat().maxVoiceMs());
+        UiRender.text(g, this.font, time, x + 18, y + (h - 8) / 2, Theme.TEXT);
+        int discardRight = x + w - 4;
+        int discardX = barButton(g, "rec:discard", null, Icon.TRASH, Theme.DANGER_HOVER, discardRight, y + (h - 12) / 2, mx, my,
+                trs("chat.voice.discard"), this::cancelRecording);
+        // Level meter: a row of bars that light up with the input level.
+        int meterX = x + 18 + this.font.width(time) + 8;
+        int meterW = discardX - 6 - meterX;
+        float level = recording == null ? 0.0F : (float) Math.sqrt(recording.level());
+        int bars = Math.max(0, meterW / 4);
+        for (int i = 0; i < bars; i++) {
+            float t = (i + 0.5F) / bars;
+            int bh = 2 + Math.round((h - 10) * (0.35F + 0.65F * (float) Math.abs(Math.sin(i * 1.7))));
+            int by = y + (h - bh) / 2;
+            int color = t <= level ? (t > 0.85F ? Theme.WARNING : Theme.SUCCESS) : Theme.BORDER_STRONG;
+            UiRender.fill(g, meterX + i * 4, by, meterX + i * 4 + 2, by + bh, color);
+        }
+    }
+
+    /** Play button, progress track and time of a voice message inside its bubble. */
+    private void drawVoice(Gfx g, ChatMessage message, int x, int y, int w, boolean out, boolean inChat, int mx, int my) {
+        String url = message.voiceUrl();
+        boolean playing = VoicePlayer.isPlaying(url);
+        boolean loading = VoicePlayer.isLoading(url);
+        boolean failed = VoicePlayer.failed(url);
+        boolean hovered = inChat && UiRender.inside(mx, my, x, y, w, VOICE_H);
+        int bx = x + 4, by = y + 3;
+        int buttonBg = out ? Theme.withAlpha(0xFFFFFFFF, hovered ? 0x55 : 0x33) : (hovered ? Theme.ACCENT_HOVER : Theme.ACCENT);
+        UiRender.roundRect(g, bx, by, 14, 14, 7, buttonBg);
+        Icon icon = loading ? Icon.MORE : playing ? Icon.PAUSE : Icon.PLAY;
+        icon.drawCentered(g, bx + 7 + (icon == Icon.PLAY ? 1 : 0), by + 7, 1, Theme.TEXT_ON_ACCENT);
+
+        String time = formatDuration(playing ? VoicePlayer.positionMs(url) : message.voiceMs());
+        int timeW = this.font.width(time);
+        int tx = bx + 19;
+        int tw = x + w - 7 - timeW - 5 - tx;
+        float progress = VoicePlayer.progress(url);
+        int track = out ? Theme.withAlpha(0xFFFFFFFF, 0x50) : Theme.BORDER_STRONG;
+        int fillColor = failed ? Theme.DANGER_HOVER : out ? Theme.TEXT_ON_ACCENT : Theme.ACCENT_HOVER;
+        int ty = y + VOICE_H / 2 - 1;
+        UiRender.fill(g, tx, ty, tx + tw, ty + 2, track);
+        int px = tx + Math.round(tw * progress);
+        if (px > tx) UiRender.fill(g, tx, ty, px, ty + 2, fillColor);
+        UiRender.roundRect(g, px - 2, ty - 2, 5, 6, 2, fillColor);
+        UiRender.text(g, this.font, time, x + w - 7 - timeW, y + (VOICE_H - 8) / 2, out ? Theme.TEXT_ON_ACCENT : Theme.TEXT_SECONDARY);
+
+        if (hovered && failed) showTooltip(trs("chat.voice.failed"));
+        hits.add(x, y, w, VOICE_H, (cx, cy) -> {
+            UiButton.playClick();
+            VoicePlayer.toggle(url);
+        }, (cx, cy) -> {
+            ContextMenu menu = new ContextMenu();
+            addMessageActions(menu, message, false);
+            openContextMenu(menu, cx, cy);
+        });
+    }
+
     // --- Selecting, editing and deleting messages ---
 
     private boolean canEdit(ChatMessage message) {
@@ -827,7 +1126,7 @@ public class SocialScreen extends UiScreen {
 
     /** Puts the text of an own message into the composer; Enter saves, Escape restores the draft. */
     private void startEditing(ChatMessage message) {
-        if (!canEdit(message)) return;
+        if (!canEdit(message) || message.hasVoice()) return;
         if (editingMessage == null) editDraft = chatField.getValue();
         editingMessage = message;
         chatField.setValue(message.text());
@@ -891,7 +1190,7 @@ public class SocialScreen extends UiScreen {
             menu.add(trs("chat.react"), Icon.SMILE, () -> openReactionPicker(message, (int) lastMouseX, (int) lastMouseY));
         }
         if (canEdit(message)) {
-            menu.add(trs("chat.edit"), Icon.PENCIL, () -> startEditing(message));
+            if (!message.hasVoice()) menu.add(trs("chat.edit"), Icon.PENCIL, () -> startEditing(message));
             menu.danger(trs("chat.delete"), Icon.TRASH, () -> confirmDelete(message));
         }
         if (!message.outgoing() && !message.deleted() && chat().supportsReports()) {
@@ -2208,6 +2507,7 @@ public class SocialScreen extends UiScreen {
     // --- Chat pane ---
 
     private void drawChatPane(Gfx g, int mx, int my) {
+        hoverCallMember = -1;
         int px = wx + sideW + 1;
         int pw = ww - sideW - 2;
         UserDto friend = selectedFriend();
@@ -2217,14 +2517,27 @@ public class SocialScreen extends UiScreen {
 
         boolean hasFriend = (friend != null || group != null) && groupView == null;
         // The chat service changes after login; the image button comes and goes with it.
-        if (composerHasImageButton != chat().supportsImages()) layoutWidgets();
-        chatField.setVisible(hasFriend);
+        if (composerHasImageButton != chat().supportsImages() || composerHasMic != chat().supportsVoice()) layoutWidgets();
+        if (!hasFriend) cancelRecording();
+        boolean recordingHere = recording != null;
+        chatField.setVisible(hasFriend && !recordingHere);
         sendButton.visible = hasFriend;
-        imageButton.visible = hasFriend && composerHasImageButton && editingMessage == null;
-        emojiButton.visible = hasFriend;
+        imageButton.visible = hasFriend && composerHasImageButton && editingMessage == null && !recordingHere;
+        emojiButton.visible = hasFriend && !recordingHere;
+        micButton.visible = hasFriend && composerHasMic && editingMessage == null && !recordingHere;
         if (!hasFriend && emojiPicker.isOpen()) emojiPicker.close();
         inviteButton.visible = hasFriend && friend != null;
         moreButton.visible = hasFriend;
+        callButton.visible = hasFriend && chat().supportsCalls() && !Calls.inCall(selectedFriendId);
+        callButton.bounds((inviteButton.visible ? inviteButton.x : moreButton.x) - 4 - 18, headerBottom + 9, 18, 18);
+        // Someone calls while no chat is open: show that chat, with the ring bar on top.
+        // Only for chats the list knows (a friend or a group): any other key would select nothing, every frame.
+        Calls.Ring incoming = Calls.latestRing();
+        if (!hasFriend && groupView == null && incoming != null && incoming.key() != selectedFriendId
+                && (chat().group(incoming.key()) != null || friends.stream().anyMatch(f -> f.id() == incoming.key()))) {
+            selectChat(incoming.key(), incoming.title());
+            return;
+        }
         groupNameField.setVisible(groupView == GroupView.CREATE || (groupView == GroupView.MANAGE && isGroupOwner(group)));
         groupSaveButton.visible = groupNameField.box.visible;
         groupCloseButton.visible = groupView != null;
@@ -2251,6 +2564,7 @@ public class SocialScreen extends UiScreen {
         }
         drawButton(g, inviteButton, mx, my);
         drawButton(g, moreButton, mx, my);
+        if (callButton.visible) drawButton(g, callButton, mx, my);
         UiRender.divider(g, px, px + pw, headerBottom + CHAT_HEADER_H, Theme.DIVIDER);
         int key = selectedFriendId;
         String title = group != null ? group.name() : friend.name();
@@ -2276,7 +2590,7 @@ public class SocialScreen extends UiScreen {
             statusText = seen != null ? trs("status.offline_last_seen", seen) : trs("status.offline");
             statusColor = Theme.TEXT_MUTED;
         }
-        int statusMaxW = Math.max(10, inviteButton.x - (px + 40) - 6);
+        int statusMaxW = Math.max(10, headerButtonsLeft() - (px + 40) - 6);
         UiRender.text(g, this.font, UiRender.ellipsize(this.font, statusText, statusMaxW), px + 40, ay + 13, statusColor);
         hits.add(px + 6, ay - 3, 40 + this.font.width(name), 28, (cx, cy) -> CraftShotScreen.openProfile(friend.name()),
                 (cx, cy) -> openFriendMenu(friend, cx, cy));
@@ -2285,7 +2599,7 @@ public class SocialScreen extends UiScreen {
     /** Group avatar, name and members; a click opens the member view. */
     private void drawGroupHeader(Gfx g, ChatGroup group, int px, int ay) {
         drawGroupAvatar(g, group, px + 10, ay, 22, Theme.WINDOW);
-        int maxW = Math.max(10, moreButton.x - (px + 40) - 6);
+        int maxW = Math.max(10, headerButtonsLeft() - (px + 40) - 6);
         // Bold text is a bit wider than the plain text ellipsize() measures.
         String shown = UiRender.ellipsize(this.font, group.name(), maxW - group.name().length());
         Component name = Component.literal(shown).withStyle(s -> s.withBold(true));
@@ -2315,6 +2629,8 @@ public class SocialScreen extends UiScreen {
             }
             messagesTop = by + bannerH + 2;
         }
+
+        if (drawCallBar(g, px + 8, messagesTop + 4, pw - 16, key, mx, my)) messagesTop += CALL_H + 4;
 
         // Messages
         int composerY = chatField.y;
@@ -2374,9 +2690,15 @@ public class SocialScreen extends UiScreen {
             drawEditBar(g, px + 10, barY, pw - 20, mx, my);
         }
         sendButton.loading = uploading || savingEdit;
-        chatField.draw(g, mx, my);
+        if (recording != null) {
+            int barX = px + 10;
+            drawRecordingBar(g, barX, composerY, sendButton.x - 4 - barX, COMPOSER_H, mx, my);
+        } else {
+            chatField.draw(g, mx, my);
+        }
         if (imageButton.visible) drawButton(g, imageButton, mx, my);
-        drawButton(g, emojiButton, mx, my);
+        if (micButton.visible) drawButton(g, micButton, mx, my);
+        if (emojiButton.visible) drawButton(g, emojiButton, mx, my);
         drawButton(g, sendButton, mx, my);
     }
 
@@ -2788,7 +3110,11 @@ public class SocialScreen extends UiScreen {
             int bubbleW;
             int bubbleH;
             int textTop = 0;
-            if (images == null) {
+            if (message.hasVoice()) {
+                bubbleW = Math.max(hasText ? textW + 12 : 0, Math.min(maxBubble, VOICE_W));
+                textTop = VOICE_H - 4;
+                bubbleH = hasText ? textTop + lines.size() * 10 + 6 : VOICE_H;
+            } else if (images == null) {
                 bubbleW = textW + 12;
                 bubbleH = lines.size() * 10 + 6;
             } else if (!hasText) {
@@ -2862,7 +3188,7 @@ public class SocialScreen extends UiScreen {
         boolean hovered = inChat && !deleted && UiRender.inside(mx, my, bx, y, item.bubbleW(), bubbleH);
         if (editing) bg = Theme.mix(bg, 0xFFFFFFFF, 0.10F);
         if (deleted) UiRender.roundBorder(g, bx, y, item.bubbleW(), bubbleH, 5, Theme.BORDER_STRONG);
-        else if (hasText) UiRender.roundRect(g, bx, y, item.bubbleW(), bubbleH, 5, bg);
+        else if (hasText || message.hasVoice()) UiRender.roundRect(g, bx, y, item.bubbleW(), bubbleH, 5, bg);
         TextBox textBox = item.lineStarts() != null ? new TextBox(item, bx, y) : null;
         if (textBox != null) textBoxes.put(message.id(), textBox);
         if (!deleted) {
@@ -2879,7 +3205,8 @@ public class SocialScreen extends UiScreen {
         // Edit, delete and react appear beside a message while the mouse is over it.
         boolean canReact = canReact(message);
         boolean ownActions = out && canEdit(message);
-        int actionsW = (ownActions ? 28 : 0) + (canReact ? 14 : 0);
+        boolean editable = ownActions && !message.hasVoice();
+        int actionsW = (ownActions ? (editable ? 28 : 14) : 0) + (canReact ? 14 : 0);
         if (actionsW > 0 && editingMessage == null && inChat && !emojiPicker.isOpen()
                 && UiRender.inside(mx, my, out ? bx - actionsW - 4 : bx, y, item.bubbleW() + actionsW + 4, bubbleH)) {
             int by = y + Math.min(2, Math.max(0, (bubbleH - 12) / 2));
@@ -2888,8 +3215,11 @@ public class SocialScreen extends UiScreen {
                 if (ownActions) {
                     left2 = barButton(g, "msg:delete", null, Icon.TRASH, Theme.DANGER_HOVER, left2, by, mx, my,
                             trs("chat.delete"), () -> confirmDelete(message));
-                    left2 = barButton(g, "msg:edit", null, Icon.PENCIL, Theme.TEXT_SECONDARY, left2 - 2, by, mx, my,
-                            trs("chat.edit"), () -> startEditing(message)) - 2;
+                    if (editable) {
+                        left2 = barButton(g, "msg:edit", null, Icon.PENCIL, Theme.TEXT_SECONDARY, left2 - 2, by, mx, my,
+                                trs("chat.edit"), () -> startEditing(message));
+                    }
+                    left2 -= 2;
                 }
                 if (canReact) {
                     int rx = left2;
@@ -2907,6 +3237,7 @@ public class SocialScreen extends UiScreen {
             int ix = hasText ? (out ? bx + item.bubbleW() - 3 - item.images().w() : bx + 3) : bx;
             drawMessageImages(g, message, item.images(), ix, hasText ? y + 3 : y, hasText ? bg : Theme.WINDOW, inChat, mx, my);
         }
+        if (message.hasVoice()) drawVoice(g, message, bx, y, item.bubbleW(), out, inChat, mx, my);
         drawSelection(g, item, bx, y, out);
         int ty = y + item.textTop() + 4;
         for (FormattedCharSequence line : item.lines()) {
@@ -3060,6 +3391,10 @@ public class SocialScreen extends UiScreen {
 
     @Override
     protected boolean onEscape() {
+        if (recording != null) {
+            cancelRecording();
+            return true;
+        }
         if (pendingShare != null || pendingShareText != null) {
             pendingShare = null;
             pendingShareText = null;
@@ -3144,6 +3479,8 @@ public class SocialScreen extends UiScreen {
             if (listScroll.mouseClicked(mx, my) || chatScroll.mouseClicked(mx, my)
                     || (groupView != null && groupScroll.mouseClicked(mx, my))) return true;
             if (imageButton.visible && imageButton.click(mx, my)) return true;
+            if (micButton.visible && micButton.click(mx, my)) return true;
+            if (callButton.visible && callButton.click(mx, my)) return true;
             for (UiButton b : new UiButton[]{closeButton, settingsButton, craftShotButton, addButton, groupButton, sendButton, emojiButton, inviteButton,
                     moreButton, groupSaveButton, groupCloseButton}) {
                 if (b.click(mx, my)) return true;
@@ -3187,6 +3524,11 @@ public class SocialScreen extends UiScreen {
 
     @Override
     protected boolean onScroll(double mx, double my, double amount) {
+        CallSession call = Calls.session();
+        if (hoverCallMember >= 0 && call != null) {
+            call.setVolume(hoverCallMember, call.volume(hoverCallMember) + (amount > 0 ? 0.1F : -0.1F));
+            return true;
+        }
         if (emojiPicker.scroll(mx, my, amount)) return true;
         if (groupView != null && groupScroll.scroll(mx, my, amount)) return true;
         return listScroll.scroll(mx, my, amount) || chatScroll.scroll(mx, my, amount);
@@ -3195,6 +3537,10 @@ public class SocialScreen extends UiScreen {
     @Override
     protected boolean onKey(int key) {
         if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {
+            if (recording != null) {
+                finishRecording();
+                return true;
+            }
             if (searchField.isFocused()) {
                 // Enter only opens a chat; requests always need an explicit click.
                 UserDto match = singleFriendMatch();
@@ -3216,7 +3562,7 @@ public class SocialScreen extends UiScreen {
                 && chatField.getValue().isEmpty() && pending().isEmpty()) {
             List<ChatMessage> history = chat().history(selectedFriendId);
             for (int i = history.size() - 1; i >= 0; i--) {
-                if (canEdit(history.get(i))) {
+                if (canEdit(history.get(i)) && !history.get(i).hasVoice()) {
                     startEditing(history.get(i));
                     return true;
                 }

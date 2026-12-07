@@ -43,6 +43,8 @@ public final class ClientSettings {
         CRAFTSHOT_TELEMETRY("craftshot_telemetry", true),
         // Notifications
         MESSAGE_TOASTS("message_toasts", true),
+        // Members of the current call (heads, who speaks) at the top left while playing
+        CALL_OVERLAY("call_overlay", true),
         WORLD_INVITE_TOASTS("world_invite_toasts", true),
         // In-game CraftShot: comments, mentions and new followers (never likes)
         CRAFTSHOT_TOASTS("craftshot_toasts", true),
@@ -123,6 +125,21 @@ public final class ClientSettings {
         String stored = value.name().toLowerCase(Locale.ROOT);
         if (stored.equals(CHOICES.get(key))) return;
         CHOICES.put(key, stored);
+        save();
+    }
+
+    /** A remembered free-text value under {@code key} (a device name, ...), {@code null} when unset. */
+    public static synchronized String getText(String key) {
+        ensureLoaded();
+        return CHOICES.get(key);
+    }
+
+    /** Remembers a free-text value under {@code key}; {@code null} forgets it. Saves the file. */
+    public static synchronized void setText(String key, String value) {
+        ensureLoaded();
+        if (java.util.Objects.equals(value, CHOICES.get(key))) return;
+        if (value == null) CHOICES.remove(key);
+        else CHOICES.put(key, value);
         save();
     }
 

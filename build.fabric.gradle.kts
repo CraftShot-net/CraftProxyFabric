@@ -92,6 +92,9 @@ dependencies {
 	}
 	modImplementation("net.fabricmc:fabric-loader:${prop("deps.fabric-loader")}")
 	modImplementation("net.fabricmc.fabric-api:fabric-api:${prop("deps.fabric-api")}")
+	// Opus for voice calls, pure Java (no natives); bundled inside the mod jar.
+	implementation("io.github.jaredmdobson:concentus:1.0.2")
+	include("io.github.jaredmdobson:concentus:1.0.2")
 	// Dev-only: Microsoft login for the dev client, never part of the built jar.
 	modLocalRuntime("me.djtheredstoner:DevAuth-fabric:${prop("deps.devauth")}")
 }

@@ -93,6 +93,41 @@ public interface ChatService {
                 new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Attachments are not supported"));
     }
 
+    /** Whether voice messages can be sent ({@link #sendVoice}). */
+    default boolean supportsVoice() {
+        return false;
+    }
+
+    /** Longest voice message the backend accepts, in milliseconds. */
+    default int maxVoiceMs() {
+        return 0;
+    }
+
+    /** Sends a voice message (a 16-bit PCM WAV file) of {@code durationMs}. */
+    default CompletableFuture<ChatMessage> sendVoice(int friendId, byte[] wav, int durationMs) {
+        return CompletableFuture.failedFuture(
+                new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Voice messages are not supported"));
+    }
+
+    /** Whether chats can be called (voice calls through the relay). */
+    default boolean supportsCalls() {
+        return false;
+    }
+
+    /** Joins the call of chat {@code key}; with {@code ring} the other members get rung. */
+    default CompletableFuture<CallGrant> joinCall(int key, boolean ring) {
+        return CompletableFuture.failedFuture(
+                new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Calls are not supported"));
+    }
+
+    /** Tells the other members that the local player cancelled ({@code "cancel"}) or declined ({@code "decline"}) a ring. */
+    default void callSignal(int key, String action) {
+    }
+
+    /** Called with rings, cancels and declines from others (on any thread). */
+    default void addCallListener(Consumer<CallEvent> listener) {
+    }
+
     /** Whether the player may edit and delete their own sent messages. */
     default boolean supportsEditing() {
         return false;

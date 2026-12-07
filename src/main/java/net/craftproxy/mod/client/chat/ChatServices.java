@@ -7,6 +7,10 @@ package net.craftproxy.mod.client.chat;
 public final class ChatServices {
     private static volatile ChatService current = new LocalChatService();
 
+    static {
+        current.addCallListener(net.craftproxy.mod.client.voice.Calls::onEvent);
+    }
+
     private ChatServices() {
     }
 
@@ -17,6 +21,9 @@ public final class ChatServices {
     public static void set(ChatService service) {
         ChatService previous = current;
         current = service;
+        service.addCallListener(net.craftproxy.mod.client.voice.Calls::onEvent);
+        // A call belongs to the account it was made with.
+        if (previous != service) net.craftproxy.mod.client.voice.Calls.reset();
 
         // Release background pollers of a replaced service.
         if (previous instanceof AutoCloseable closeable) {

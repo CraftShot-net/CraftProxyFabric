@@ -84,6 +84,17 @@ public final class ClientCompat {
         *///?}
     }
 
+    /** Shows a short message above the hotbar (action bar). */
+    public static void overlay(Component message) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) return;
+        //? if >=26.1 {
+        player.sendOverlayMessage(message);
+        //?} else {
+        /*player.displayClientMessage(message, true);
+        *///?}
+    }
+
     /** Leaves the current level the same way on every version. */
     public static void disconnectLevel(Minecraft mc) {
         if (mc.level == null) return;

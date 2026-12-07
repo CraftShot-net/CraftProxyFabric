@@ -19,10 +19,12 @@ import java.util.List;
  * @param senderName   Minecraft name of the sender, {@code null} when unknown (needed in group chats)
  * @param senderUuid   Minecraft UUID of the sender, {@code null} when unknown
  * @param reactions    emoji reactions in the order they were first used, never {@code null}
+ * @param voiceUrl     absolute URL of an attached voice message (16-bit PCM WAV), {@code null} when there is none
+ * @param voiceMs      length of the voice message in milliseconds, 0 when unknown
  */
 public record ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
                           List<String> images, long editedAt, boolean deleted, String senderName, String senderUuid,
-                          List<Reaction> reactions) {
+                          List<Reaction> reactions, String voiceUrl, int voiceMs) {
     public enum State {SENDING, SENT, FAILED}
 
     /** One emoji under a message and who reacted with it. */
@@ -41,6 +43,16 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
         images = images == null || deleted ? List.of() : List.copyOf(images);
         text = text == null || deleted ? "" : text;
         reactions = reactions == null || deleted ? List.of() : List.copyOf(reactions);
+        if (deleted) {
+            voiceUrl = null;
+            voiceMs = 0;
+        }
+    }
+
+    public ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
+                       List<String> images, long editedAt, boolean deleted, String senderName, String senderUuid,
+                       List<Reaction> reactions) {
+        this(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, null, 0);
     }
 
     public ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
@@ -63,15 +75,15 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
     }
 
     public ChatMessage withState(State state) {
-        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions);
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, voiceUrl, voiceMs);
     }
 
     public ChatMessage withText(String text, long editedAt) {
-        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions);
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, voiceUrl, voiceMs);
     }
 
     public ChatMessage withReactions(List<Reaction> reactions) {
-        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions);
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, voiceUrl, voiceMs);
     }
 
     /** The placeholder that stays in the conversation once the message was deleted. */
@@ -81,6 +93,10 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
 
     public boolean edited() {
         return editedAt > 0;
+    }
+
+    public boolean hasVoice() {
+        return voiceUrl != null;
     }
 
     public boolean hasImages() {
@@ -103,6 +119,7 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
     public String previewText() {
         if (deleted) return I18n.get("screen.craftproxy.social.chat.deleted");
         if (text != null && !text.isBlank()) return text;
+        if (hasVoice()) return I18n.get("screen.craftproxy.social.chat.voice");
         return hasImages() ? I18n.get("screen.craftproxy.social.chat.attachment") : "";
     }
 }

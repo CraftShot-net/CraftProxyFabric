@@ -46,6 +46,9 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     /** Backend validation: {@code attachments.* image|max:5120} (KiB) and at most 10 files. */
     private static final int MAX_IMAGE_BYTES = 5120 * 1024;
     private static final int MAX_IMAGES = 10;
+    /** Backend validation: {@code voice file|max:4096} (KiB), {@code voice_duration max:120000}. */
+    private static final int MAX_VOICE_BYTES = 4096 * 1024;
+    private static final int MAX_VOICE_MS = 60_000;
     /** Backend validation of {@code conversations/init}: {@code user_ids max:20}, {@code name max:100}. */
     private static final int MAX_GROUP_MEMBERS = 20;
     private static final int MAX_GROUP_NAME = 100;
@@ -64,6 +67,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private final Map<Integer, ChatGroup> groups = new ConcurrentHashMap<>();
     private final List<Consumer<Integer>> listeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<ChatMessage>> incomingListeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<CallEvent>> callListeners = new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService poller;
     private final ReverbClient reverb;
     private volatile int activeFriendId = -1;
@@ -158,20 +162,138 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         }
         final String content = trimmed;
 
+        return post(friendId, path -> {
+            if (files.isEmpty()) {
+                return api.post(path, Map.of("content", content));
+            }
+            List<HttpUtils.FilePart> parts = new ArrayList<>();
+            for (ChatAttachment file : files) {
+                parts.add(new HttpUtils.FilePart("attachments[]", file.fileName(), file.mimeType(), file.data()));
+            }
+            return api.postMultipart(path, content.isEmpty() ? Map.of() : Map.of("content", content), parts);
+        });
+    }
+
+    @Override
+    public boolean supportsCalls() {
+        return true;
+    }
+
+    @Override
+    public CompletableFuture<CallGrant> joinCall(int key, boolean ring) {
+        return CompletableFuture.supplyAsync(() -> {
+            Conversation conversation = ensureConversation(key);
+            HttpUtils.Response raw;
+            try {
+                raw = api.post("/api/v2/messages/" + conversation.conversationId + "/call", Map.of("ring", ring));
+            } catch (HttpUtils.HttpUtilsException e) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, e.getMessage());
+            }
+            if (!raw.isSuccessful()) {
+                throw new ChatSendException(raw.status() == 403 ? ChatSendException.Reason.FORBIDDEN
+                        : raw.status() == 429 ? ChatSendException.Reason.RATE_LIMITED
+                        : ChatSendException.Reason.FAILED, "Call failed (" + raw.status() + ")");
+            }
+            CallGrantDto dto = raw.as(CallGrantDto.class);
+            if (dto == null || dto.token() == null || dto.key() == null || dto.host() == null) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, "Call failed");
+            }
+            return new CallGrant(key, dto.host(), dto.port(), dto.token(),
+                    java.util.Base64.getDecoder().decode(dto.key()), dto.user_id());
+        });
+    }
+
+    @Override
+    public void callSignal(int key, String action) {
+        Conversation conversation = conversations.get(key);
+        if (conversation == null) return;
+        CompletableFuture.runAsync(() -> {
+            try {
+                api.post("/api/v2/messages/" + conversation.conversationId + "/call/signal", Map.of("action", action));
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    @Override
+    public void addCallListener(Consumer<CallEvent> listener) {
+        callListeners.add(listener);
+    }
+
+    /** {@code call.ring} / {@code call.signal}: rings, cancels and declines of other members. */
+    private void onCallEvent(String event, JsonObject payload) {
+        if (!payload.has("conversation_id")) return;
+        int conversationId = payload.get("conversation_id").getAsInt();
+        boolean ring = event.equals("call.ring");
+        JsonObject who = payload.has(ring ? "caller" : "user") && payload.get(ring ? "caller" : "user").isJsonObject()
+                ? payload.getAsJsonObject(ring ? "caller" : "user") : null;
+        if (who == null || !who.has("id")) return;
+        int userId = who.get("id").getAsInt();
+        String username = who.has("username") && !who.get("username").isJsonNull() ? who.get("username").getAsString() : "?";
+        String uuid = who.has("uuid") && !who.get("uuid").isJsonNull() ? who.get("uuid").getAsString() : null;
+        boolean group = payload.has("group") && payload.get("group").getAsBoolean();
+        String chatName = payload.has("name") && !payload.get("name").isJsonNull() ? payload.get("name").getAsString() : null;
+
+        int key = friendIdForConversation(conversationId);
+        if (key < 0) {
+            for (ChatGroup g : groups.values()) {
+                if (g.conversationId() == conversationId) key = g.key();
+            }
+        }
+        if (key < 0 && !group) {
+            // A direct chat that was never opened here: its key is the other player's id.
+            key = userId;
+            conversations.putIfAbsent(key, new Conversation(conversationId));
+        }
+        if (key < 0) return;
+        CallEvent.Type type = ring ? CallEvent.Type.RING
+                : "decline".equals(payload.has("action") ? payload.get("action").getAsString() : "") ? CallEvent.Type.DECLINE
+                : CallEvent.Type.CANCEL;
+        CallEvent callEvent = new CallEvent(type, key, group, chatName, userId, username, uuid);
+        for (Consumer<CallEvent> listener : callListeners) {
+            try {
+                listener.accept(callEvent);
+            } catch (Exception e) {
+                System.out.println("[CraftProxy] Call listener failed: " + e);
+            }
+        }
+    }
+
+    @Override
+    public boolean supportsVoice() {
+        return true;
+    }
+
+    @Override
+    public int maxVoiceMs() {
+        return MAX_VOICE_MS;
+    }
+
+    @Override
+    public CompletableFuture<ChatMessage> sendVoice(int friendId, byte[] wav, int durationMs) {
+        if (wav == null || wav.length == 0) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Empty voice message"));
+        }
+        if (wav.length > MAX_VOICE_BYTES) {
+            return CompletableFuture.failedFuture(new ChatSendException(ChatSendException.Reason.TOO_LARGE, "Voice message too large"));
+        }
+        return post(friendId, path -> api.postMultipart(path,
+                Map.of("voice_duration", String.valueOf(Math.max(1, durationMs))),
+                List.of(new HttpUtils.FilePart("voice", "voice.wav", "audio/wav", wav))));
+    }
+
+    private interface Request {
+        HttpUtils.Response send(String path) throws HttpUtils.HttpUtilsException;
+    }
+
+    /** Posts a new message to the conversation with {@code friendId} and stores the answer. */
+    private CompletableFuture<ChatMessage> post(int friendId, Request request) {
         return CompletableFuture.supplyAsync(() -> {
             Conversation conversation = ensureConversation(friendId);
             String path = "/api/v2/messages/" + conversation.conversationId;
             HttpUtils.Response raw;
             try {
-                if (files.isEmpty()) {
-                    raw = api.post(path, Map.of("content", content));
-                } else {
-                    List<HttpUtils.FilePart> parts = new ArrayList<>();
-                    for (ChatAttachment file : files) {
-                        parts.add(new HttpUtils.FilePart("attachments[]", file.fileName(), file.mimeType(), file.data()));
-                    }
-                    raw = api.postMultipart(path, content.isEmpty() ? Map.of() : Map.of("content", content), parts);
-                }
+                raw = request.send(path);
             } catch (HttpUtils.HttpUtilsException e) {
                 throw new ChatSendException(ChatSendException.Reason.FAILED, e.getMessage());
             }
@@ -625,6 +747,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                         poller.execute(() -> applyDelete(conversationId, messageId));
                     }
                 }
+                case "call.ring", "call.signal" -> onCallEvent(event, payload);
                 default -> {
                 }
             }
@@ -902,7 +1025,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                             : "Du".equals(latest.sender_name());
                     conversation.preview = new ChatMessage(
                             latest.id() == null ? "preview" : String.valueOf(latest.id()),
-                            friendId, outgoing, displayText(latest.content(), latest.has_attachments()),
+                            friendId, outgoing, displayText(latest.content(), latest.has_attachments(), Boolean.TRUE.equals(latest.has_voice())),
                             activity, ChatMessage.State.SENT, List.of(), 0L, false,
                             outgoing ? null : latest.sender_name(), null);
                 }
@@ -996,7 +1119,9 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 Boolean.TRUE.equals(message.deleted()),
                 sender == null ? null : sender.username(),
                 sender == null ? null : sender.uuid(),
-                reactions(message.reactions())
+                reactions(message.reactions()),
+                storageUrl(message.voice()),
+                message.voice_duration() == null ? 0 : message.voice_duration()
         );
     }
 
@@ -1023,6 +1148,12 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         return urls;
     }
 
+    private String storageUrl(String path) {
+        if (path == null || path.isBlank()) return null;
+        if (path.startsWith("http://") || path.startsWith("https://")) return path;
+        return baseUrl + "/storage/" + (path.startsWith("/") ? path.substring(1) : path);
+    }
+
     private static List<ChatMessage.Reaction> reactions(List<ReactionDto> reactions) {
         if (reactions == null) {
             return List.of();
@@ -1037,10 +1168,11 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     }
 
     /** List previews have no attachment paths; show a placeholder instead of an empty line. */
-    private static String displayText(String content, boolean hasAttachments) {
+    private static String displayText(String content, boolean hasAttachments, boolean hasVoice) {
         if (content != null && !content.isBlank()) {
             return content;
         }
+        if (hasVoice) return I18n.get("screen.craftproxy.social.chat.voice");
         return hasAttachments ? I18n.get("screen.craftproxy.social.chat.attachment") : "";
     }
 
@@ -1100,7 +1232,10 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
 
     /** {@code id}, {@code sender_id} and {@code created_at} are missing on older backends. */
     private record LatestMessageDto(Integer id, Integer sender_id, String content, boolean has_attachments,
-                                    String sender_name, String created_at) {
+                                    String sender_name, String created_at, Boolean has_voice) {
+    }
+
+    private record CallGrantDto(String host, int port, String token, String key, int user_id) {
     }
 
     private record OtherUserDto(int id, String username, String uuid) {
@@ -1112,7 +1247,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     /** {@code deleted} is only set on placeholders ({@code include_deleted=1}). */
     private record MessageDto(int id, int conversation_id, int sender_id, String content, JsonElement attachments,
                               String created_at, String edited_at, Boolean deleted, SenderDto sender,
-                              List<ReactionDto> reactions) {
+                              List<ReactionDto> reactions, String voice, Integer voice_duration) {
     }
 
     private record ReactionDto(String emoji, List<Integer> user_ids, List<String> usernames) {

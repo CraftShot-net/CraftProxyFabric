@@ -121,6 +121,10 @@ public class MCTunnelClient implements ClientModInitializer {
     private static final KeyMapping openScreenshotsKey = registerKey(new KeyMapping("key.craftproxy.open_screenshots", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
     // In-game CraftShot (feed, profiles, notifications); J is free in vanilla
     private static final KeyMapping openCraftShotKey = registerKey(new KeyMapping("key.craftproxy.open_craftshot", KEYBOARD, InputConstants.KEY_J, CATEGORY));
+    // Calls: unbound by default, players pick keys that fit their setup.
+    private static final KeyMapping callAnswerKey = registerKey(new KeyMapping("key.craftproxy.call_answer", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
+    private static final KeyMapping callMuteKey = registerKey(new KeyMapping("key.craftproxy.call_mute", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
+    private static final KeyMapping callDeafenKey = registerKey(new KeyMapping("key.craftproxy.call_deafen", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
     // Hotkey pressed inside a menu; run on the next tick so the typed character does not reach the new screen.
     private static Runnable pendingHotkeyAction;
 
@@ -186,10 +190,26 @@ public class MCTunnelClient implements ClientModInitializer {
             *///?}
         });
 
+        // Call overlay (members, who speaks) on top of the game HUD
+        //? if >=26.1 {
+        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
+                (graphics, delta) -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
+        //?} else if >=1.21.6 {
+        /*net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
+                (graphics, delta) -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
+        *///?} else {
+        /*net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register(
+                (graphics, delta) -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
+        *///?}
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             SkinManager.tick(client);
             WorldGroups.tick(client);
             InputActivity.tick(client);
+            net.craftproxy.mod.client.voice.Calls.tick();
+            while (callAnswerKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.answerOrHangUp();
+            while (callMuteKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.toggleMute();
+            while (callDeafenKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.toggleDeafen();
 
             if (pendingHotkeyAction != null) {
                 Runnable action = pendingHotkeyAction;
