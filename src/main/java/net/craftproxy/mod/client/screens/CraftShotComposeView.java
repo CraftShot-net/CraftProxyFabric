@@ -72,9 +72,16 @@ class CraftShotComposeView extends CraftShotView {
             CraftShotText.draw(s, g, lines, ix + 8, cy + 6, Theme.TEXT, 12, -10000, -10000);
             cy += ph + 10;
         } else {
+            // Most posts are screenshots: the way there from here
             cy += 14;
-            s.drawEmpty(g, CraftShotScreen.trs("compose.screenshots_hint"), ix, cy, innerW);
-            cy += 30;
+            String instead = CraftShotScreen.trs("compose.screenshots_instead");
+            int lw = s.font().width(instead) + Icon.IMAGE.width + 4;
+            boolean linkHovered = UiRender.inside(mx, my, ix, cy - 2, lw, 12);
+            int color = linkHovered ? Theme.TEXT : Theme.ACCENT_HOVER;
+            Icon.IMAGE.draw(g, ix, cy + 4 - Icon.IMAGE.height / 2, 1, color);
+            UiRender.text(g, s.font(), instead, ix + Icon.IMAGE.width + 4, cy, color);
+            s.hits.add(ix, cy - 2, lw, 12, s::openScreenshotPicker);
+            cy += 24;
         }
 
         boolean can = canPost();

@@ -2,6 +2,9 @@ package net.craftproxy.mod.client.screens;
 
 import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.ui.ScrollArea;
+import net.craftproxy.mod.client.ui.Theme;
+import net.craftproxy.mod.client.ui.UiRender;
+import net.minecraft.network.chat.Component;
 
 /**
  * One page of in-game CraftShot (a feed, a post, a profile, a list). Views are immediate mode like the rest of
@@ -17,6 +20,12 @@ abstract class CraftShotView {
 
     /** Shown in the bar above the view. */
     abstract String title();
+
+    /** Draws the title into the window header ({@code w} wide, {@code h} high); the feed puts its tabs there. */
+    void drawTitle(Gfx g, int x, int y, int w, int h, int mx, int my) {
+        String text = UiRender.ellipsize(s.font(), title(), Math.max(0, w - 6));
+        UiRender.text(g, s.font(), Component.literal(text).withStyle(st -> st.withBold(true)), x, y + (h - 8) / 2, Theme.TEXT);
+    }
 
     /** The rail entry this view belongs to, for the highlight. */
     CraftShotScreen.Rail rail() {

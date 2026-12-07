@@ -85,6 +85,8 @@ public class ScreenshotsScreen extends UiScreen {
     private UiButton postButton;
     private UiButton cancelSelectionButton;
     private boolean posting;
+    /** Opened from CraftShot's "New post": a click picks, the selection bar is always there, and posting goes back. */
+    private boolean pickMode;
     private static final int GALLERY_MAX = 10;
     private static final int SELECTION_BAR_H = 32;
 
@@ -126,6 +128,17 @@ public class ScreenshotsScreen extends UiScreen {
     /** Opens the manager on top of {@code parent} (null: the game), showing {@code file} in the viewer if given. */
     public static void open(Screen parent, File file) {
         ClientCompat.setScreen(new ScreenshotsScreen(parent, file != null ? file.toPath() : null));
+    }
+
+    /** Opens the manager to pick screenshots for a CraftShot post; after posting, the post opens in CraftShot. */
+    public static void openForPost(Screen parent) {
+        ScreenshotsScreen screen = new ScreenshotsScreen(parent, null);
+        screen.pickMode = true;
+        ClientCompat.setScreen(screen);
+    }
+
+    private boolean selecting() {
+        return pickMode || !selected.isEmpty();
     }
 
     static MutableComponent tr(String key, Object... args) {
@@ -367,6 +380,11 @@ public class ScreenshotsScreen extends UiScreen {
 
     private void clearSelection() {
         if (posting) return;
+        if (pickMode && selected.isEmpty()) {
+            // Nothing picked yet: the X leaves, back to CraftShot
+            this.onClose();
+            return;
+        }
         selected.clear();
         captionField.setValue("");
     }
@@ -374,8 +392,9 @@ public class ScreenshotsScreen extends UiScreen {
     private void drawSelectionBar(Gfx g, int x, int y, int w, int mx, int my) {
         int h = SELECTION_BAR_H - 6;
         UiRender.card(g, x, y, w, h, 4, Theme.SURFACE, Theme.BORDER_STRONG);
-        String count = trs(selected.size() == 1 ? "post.selected_one" : "post.selected", selected.size(), GALLERY_MAX);
-        UiRender.text(g, this.font, count, x + 8, y + (h - 8) / 2, Theme.TEXT);
+        String count = selected.isEmpty() ? trs("post.pick_hint")
+                : trs(selected.size() == 1 ? "post.selected_one" : "post.selected", selected.size(), GALLERY_MAX);
+        UiRender.text(g, this.font, count, x + 8, y + (h - 8) / 2, selected.isEmpty() ? Theme.TEXT_MUTED : Theme.TEXT);
         int fieldX = x + 14 + this.font.width(count);
         Component label = tr(posting ? "post.posting" : "post.button");
         int bw = UiButton.widthFor(this.font, label, Icon.SEND);
@@ -432,6 +451,11 @@ public class ScreenshotsScreen extends UiScreen {
             }
             selected.clear();
             captionField.setValue("");
+            if (pickMode && post != null && post.guid != null && ClientCompat.currentScreen() == this) {
+                // Picked from CraftShot: back there, on the new post
+                CraftShotScreen.openPost(post.guid);
+                return;
+            }
             if (ClientCompat.currentScreen() == this) showNotice(tr("post.done"), Icon.CHECK, Theme.SUCCESS);
             if (post != null && post.url != null) Minecraft.getInstance().keyboardHandler.setClipboard(post.url);
         }));
@@ -606,7 +630,7 @@ public class ScreenshotsScreen extends UiScreen {
         int gy = headerBottom + 8;
         int gw = ww - 20;
         int gh = wy + wh - 8 - gy;
-        boolean selecting = !selected.isEmpty();
+        boolean selecting = selecting();
         if (captionField.box.visible != selecting) captionField.setVisible(selecting);
         if (selecting) {
             gh -= SELECTION_BAR_H;
@@ -720,13 +744,13 @@ public class ScreenshotsScreen extends UiScreen {
             UiRender.roundBorder(g, x + 1, y + 1, w - 2, h - 2, 3, Theme.ACCENT);
             UiRender.roundRect(g, tx + 4, ty + 4, 13, 13, 6, Theme.ACCENT);
             UiRender.textCentered(g, this.font, Integer.toString(picked + 1), tx + 11, ty + 7, Theme.TEXT_ON_ACCENT);
-        } else if (!selected.isEmpty()) {
+        } else if (selecting()) {
             UiRender.roundBorder(g, tx + 4, ty + 4, 13, 13, 6, 0xC0FFFFFF);
         }
 
         hits.add(x, y, w, h, (cx, cy) -> {
             UiButton.playClick();
-            if (!selected.isEmpty()) toggleSelected(shot);
+            if (selecting()) toggleSelected(shot);
             else openViewer(i);
         }, (cx, cy) -> openContextMenu(i, cx, cy));
         if (hovered && this.font.width(shot.name()) > w - 12) showTooltip(shot.name());
@@ -890,7 +914,7 @@ public class ScreenshotsScreen extends UiScreen {
         if (button == 0) {
             if (scroll.mouseClicked(mx, my)) return true;
             if (closeButton.click(mx, my) || refreshButton.click(mx, my) || folderButton.click(mx, my)) return true;
-            if (!selected.isEmpty()) {
+            if (selecting()) {
                 if (postButton.click(mx, my) || cancelSelectionButton.click(mx, my)) return true;
                 if (captionField.box.isMouseOver(mx, my)) return false;
                 if (clickField(captionField, mx, my)) return true;

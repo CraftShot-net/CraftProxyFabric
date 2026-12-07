@@ -8,6 +8,7 @@ import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiRender;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,7 +19,6 @@ class CraftShotFeedView extends CraftShotView {
 
     static final int CARD_MAX_W = 440;
     private static final int GAP = 8;
-    private static final int TABS_H = 24;
     /** Load the next page this far before the end. */
     private static final int LOAD_AHEAD = 900;
 
@@ -113,13 +113,8 @@ class CraftShotFeedView extends CraftShotView {
 
     @Override
     void draw(Gfx g, int x, int y, int w, int h, int mx, int my) {
-        if (kind == Kind.FEED) {
-            drawTabs(g, x, y, w, mx, my);
-            y += TABS_H;
-            h -= TABS_H;
-        }
         scroll.setBounds(x, y, w, h);
-        int cardW = Math.min(CARD_MAX_W, w - 24);
+        int cardW = s.cardWidth(w);
         int cx = x + (w - cardW) / 2;
 
         int content = GAP;
@@ -136,8 +131,6 @@ class CraftShotFeedView extends CraftShotView {
         if (hasMore && !loading && !failed && top + h > content - LOAD_AHEAD) loadMore();
 
         scroll.begin(g);
-        // Cards scrolled under the tabs must not take their clicks
-        s.hits.clip(x, y, w, h);
         int cy = y + GAP - top;
         for (int i = 0; i < posts.size(); i++) {
             Post post = posts.get(i);
@@ -168,30 +161,49 @@ class CraftShotFeedView extends CraftShotView {
                 case EXPLORE -> "empty.explore";
                 case SERVER -> server == null ? "empty.no_server" : "empty.server";
             };
-            s.drawEmpty(g, CraftShotScreen.trs(key, server == null ? "" : server), x, y + 20, w);
+            int th = s.drawEmpty(g, CraftShotScreen.trs(key, server == null ? "" : server), x, y + 20, w);
+            // Lead on instead of ending in a dead end
+            if (kind == Kind.FEED) {
+                s.drawCta(g, CraftShotScreen.tr("rail.explore"), net.craftproxy.mod.client.ui.Icon.COMPASS, x, y + 30 + th, w, mx, my,
+                        () -> s.select(CraftShotScreen.Rail.EXPLORE));
+            } else if (kind == Kind.SERVER && server != null) {
+                s.drawCta(g, CraftShotScreen.tr("compose.menu_screenshots"), net.craftproxy.mod.client.ui.Icon.IMAGE, x, y + 30 + th, w, mx, my,
+                        s::openScreenshotPicker);
+            }
         } else if (!hasMore) {
             UiRender.textCentered(g, s.font(), CraftShotScreen.trs("feed.end"), x + w / 2, y + 12, Theme.TEXT_MUTED);
         }
     }
 
-    private void drawTabs(Gfx g, int x, int y, int w, int mx, int my) {
+    /** The feed's tabs sit in the window header in place of the title (the rail already says "Feed"). */
+    @Override
+    void drawTitle(Gfx g, int x, int y, int w, int h, int mx, int my) {
+        if (kind != Kind.FEED) {
+            super.drawTitle(g, x, y, w, h, mx, my);
+            return;
+        }
         String[] labels = {CraftShotScreen.trs("feed.for_you"), CraftShotScreen.trs("feed.following")};
-        int tabW = Math.min(130, (w - 20) / 2);
-        int tx = x + (w - tabW * 2) / 2;
+        int tx = x - 6;
         for (int i = 0; i < 2; i++) {
             boolean active = following == (i == 1);
-            boolean hovered = UiRender.inside(mx, my, tx + i * tabW, y, tabW, TABS_H);
-            UiRender.textCentered(g, s.font(), labels[i], tx + i * tabW + tabW / 2, y + 8,
+            int tw = s.font().width(labels[i]) + 14;
+            boolean hovered = UiRender.inside(mx, my, tx, y + 5, tw, h - 10);
+            if (hovered && !active) UiRender.roundRect(g, tx, y + 6, tw, h - 12, 4, Theme.SURFACE_HOVER);
+            Component label = Component.literal(labels[i]).withStyle(st -> st.withBold(active));
+            UiRender.text(g, s.font(), label, tx + (tw - s.font().width(label)) / 2, y + (h - 8) / 2,
                     active ? Theme.TEXT : hovered ? Theme.TEXT_SECONDARY : Theme.TEXT_MUTED);
-            if (active) UiRender.roundRect(g, tx + i * tabW + tabW / 2 - 16, y + TABS_H - 3, 32, 2, 1, Theme.ACCENT);
+            if (active) UiRender.roundRect(g, tx + 5, y + h - 3, tw - 10, 2, 1, Theme.ACCENT);
             boolean want = i == 1;
-            s.hits.add(tx + i * tabW, y, tabW, TABS_H, () -> {
-                if (following == want) return;
+            s.hits.add(tx, y + 5, tw, h - 10, () -> {
+                if (following == want) {
+                    if (scroll.offset() > 0) scroll.scrollToTop();
+                    return;
+                }
                 UiButton.playClick();
                 following = want;
                 refresh();
             });
+            tx += tw + 2;
         }
-        UiRender.divider(g, x, x + w, y + TABS_H - 1, Theme.DIVIDER);
     }
 }
