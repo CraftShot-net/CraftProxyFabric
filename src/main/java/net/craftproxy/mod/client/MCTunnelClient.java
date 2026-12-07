@@ -340,7 +340,7 @@ public class MCTunnelClient implements ClientModInitializer {
                     FriendManager.getInstance().sendHeartbeat();
                 }
             } catch (Exception ignored) {
-                // ingore to keep thread alive
+                // ignore to keep thread alive
             }
 
             try {
