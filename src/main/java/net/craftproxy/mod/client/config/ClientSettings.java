@@ -39,6 +39,8 @@ public final class ClientSettings {
         DISCORD_PRESENCE("discord_presence", true),
         DISCORD_SHOW_SERVER("discord_show_server", true),
         WORLD_GROUPS("world_groups", true),
+        // Watch time and views in in-game CraftShot for the feed ranking (CraftShotTelemetry)
+        CRAFTSHOT_TELEMETRY("craftshot_telemetry", true),
         // Notifications
         MESSAGE_TOASTS("message_toasts", true),
         WORLD_INVITE_TOASTS("world_invite_toasts", true),

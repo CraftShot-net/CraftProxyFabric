@@ -317,6 +317,14 @@ public final class CraftShotApi {
         return post(BASE + "/notifications/read", Map.of(), r -> null);
     }
 
+    /** One watch-time or view event, as the website's tracker sends it ({@link CraftShotTelemetry}). */
+    public record Event(String post_guid, String type, long value) {
+    }
+
+    public static CompletableFuture<Void> analytics(List<Event> events) {
+        return post(BASE + "/analytics", Map.of("events", events), r -> null);
+    }
+
     /** Reports a post ({@code type} "post", key = guid), a comment ("comment", key = id) or a player ("user", key = name). */
     public static CompletableFuture<Void> report(String type, String key, ChatService.ReportReason reason) {
         return post("/api/v2/report", Map.of("type", type, "key", key, "reason", reason.key()), r -> null);

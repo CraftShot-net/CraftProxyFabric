@@ -137,6 +137,7 @@ class CraftShotFeedView extends CraftShotView {
             int ch = heights[i];
             if (cy + ch >= y && cy <= y + h) {
                 s.drawCard(g, post, cx, cy, cardW, mx, my);
+                s.trackVisible(post, cy, ch, y, h);
             } else if (cy > y + h && cy < y + h * 2 + 200) {
                 s.prefetch(post, cardW);
             }

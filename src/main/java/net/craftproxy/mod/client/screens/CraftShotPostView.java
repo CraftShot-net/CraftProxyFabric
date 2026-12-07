@@ -168,6 +168,8 @@ class CraftShotPostView extends CraftShotView {
         }
         s.drawActions(g, post, x - CraftShotScreen.CARD_PAD, cy, w + CraftShotScreen.CARD_PAD * 2, mx, my);
         cy += 22;
+        // The post itself (not its comments) counts for watch time, like a card in the feed
+        s.trackVisible(post, y, cy - y, scroll.y, scroll.h);
         UiRender.divider(g, x, x + w, cy + 3, Theme.DIVIDER);
         cy += 8;
         String header = CraftShotScreen.trs("comments.title", post.comments);

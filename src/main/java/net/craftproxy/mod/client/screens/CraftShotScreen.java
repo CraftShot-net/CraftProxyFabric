@@ -10,6 +10,7 @@ import net.craftproxy.mod.client.craftshot.CraftShotApi.Post;
 import net.craftproxy.mod.client.craftshot.CraftShotApi.User;
 import net.craftproxy.mod.client.craftshot.CraftShotLinks;
 import net.craftproxy.mod.client.craftshot.CraftShotNotifications;
+import net.craftproxy.mod.client.craftshot.CraftShotTelemetry;
 import net.craftproxy.mod.client.gui.WardrobePreviewWidget;
 import net.craftproxy.mod.client.images.ChatImages;
 import net.craftproxy.mod.client.managers.FriendManager;
@@ -238,6 +239,8 @@ public class CraftShotScreen extends UiScreen {
     public void removed() {
         super.removed();
         model = null;
+        // Closed or covered by another screen: the views end here
+        CraftShotTelemetry.stopAll();
     }
 
     // =====================================================================================
@@ -300,9 +303,10 @@ public class CraftShotScreen extends UiScreen {
     /** Opens a post: beside the list on wide screens, otherwise instead of it. {@code known} may be null. */
     void showPost(String guid, Post known) {
         if (guid == null) return;
+        if (wide() && detail != null && guid.equals(detail.guid)) return;
+        CraftShotTelemetry.event(guid, "detail_view");
         CraftShotPostView view = new CraftShotPostView(this, guid, known != null ? canonical(known) : posts.get(guid));
         if (wide()) {
-            if (detail != null && guid.equals(detail.guid)) return;
             detail = view;
             view.shown();
         } else {
@@ -328,6 +332,22 @@ public class CraftShotScreen extends UiScreen {
             return;
         }
         push(new CraftShotProfileView(this, username));
+    }
+
+    /** A name or head on a post opens the profile: counts for the post like on the website. */
+    void profileFromPost(Post post, String username) {
+        CraftShotTelemetry.event(post.guid, "profile_view_from_post");
+        showProfile(username);
+    }
+
+    /**
+     * Watch time: a post counts as seen while at least half of it is on screen (half the list, for one taller than
+     * it). While the full-screen viewer is open only its post counts.
+     */
+    void trackVisible(Post post, int top, int height, int viewTop, int viewH) {
+        if (post == null || viewer != null || height <= 0) return;
+        int shown = Math.min(top + height, viewTop + viewH) - Math.max(top, viewTop);
+        if (shown * 2 >= Math.min(height, viewH)) CraftShotTelemetry.seen(post.guid);
     }
 
     void showPeople(String title, Supplier<CompletableFuture<List<User>>> loader) {
@@ -498,6 +518,7 @@ public class CraftShotScreen extends UiScreen {
 
     /** Sends the post's link as a direct message: the player picks the chat in the social screen. */
     void sharePost(Post post) {
+        CraftShotTelemetry.event(post.guid, "share");
         SocialScreen.shareText(post.url != null ? post.url : CraftShotLinks.postUrl(post.guid));
     }
 
@@ -516,9 +537,12 @@ public class CraftShotScreen extends UiScreen {
         ContextMenu menu = new ContextMenu();
         menu.add(trs("menu.open"), Icon.IMAGE, () -> showPost(post.guid, post));
         menu.add(trs("menu.send"), Icon.SEND, () -> sharePost(post));
-        menu.add(trs("menu.copy_link"), Icon.COPY, () -> copy(post.url));
+        menu.add(trs("menu.copy_link"), Icon.COPY, () -> {
+            CraftShotTelemetry.event(post.guid, "share");
+            copy(post.url);
+        });
         menu.add(trs("menu.open_browser"), Icon.WORLD, () -> openLink(post.url));
-        if (post.author != null) menu.add(trs("menu.profile", post.author.username()), Icon.USER, () -> showProfile(post.author.username()));
+        if (post.author != null) menu.add(trs("menu.profile", post.author.username()), Icon.USER, () -> profileFromPost(post, post.author.username()));
         if (post.server != null) {
             String block = joinBlockReason(post.server);
             menu.add(trs("menu.join_server"), Icon.PLAY, block == null, block, () -> joinServer(post.server, null));
@@ -690,6 +714,11 @@ public class CraftShotScreen extends UiScreen {
 
     @Override
     protected void drawBackdrop(Gfx g, int mouseX, int mouseY) {
+        if (mouseX != lastFrameMouseX || mouseY != lastFrameMouseY) {
+            lastFrameMouseX = mouseX;
+            lastFrameMouseY = mouseY;
+            CraftShotTelemetry.activity();
+        }
         int mx = blocking() || emojiPicker.isOpen() && emojiPicker.contains(mouseX, mouseY) ? -10000 : mouseX;
         int my = blocking() || emojiPicker.isOpen() && emojiPicker.contains(mouseX, mouseY) ? -10000 : mouseY;
         hits.clear();
@@ -730,7 +759,11 @@ public class CraftShotScreen extends UiScreen {
         // Drawn here and not as an overlay, so its vanilla edit box (drawn after this) stays on top of it
         if (prompt != null) drawPrompt(g, mouseX, mouseY);
         applyWidgets();
+        if (viewer != null) CraftShotTelemetry.seen(viewer.guid());
+        CraftShotTelemetry.endFrame();
     }
+
+    private int lastFrameMouseX = -1, lastFrameMouseY = -1;
 
     /**
      * One row for the whole window, so the content gets the height (in game the GUI is often only 240 to 360
@@ -996,13 +1029,13 @@ public class CraftShotScreen extends UiScreen {
         String name = author != null ? author.username() : "?";
         Identifier skin = author != null ? SkinManager.getSkin(name, author.uuid()).get().texture() : null;
         UiRender.head(g, skin, x + CARD_PAD, y + 7, 18, Theme.SURFACE);
-        hits.add(x + CARD_PAD, y + 7, 18, 18, () -> showProfile(name));
+        hits.add(x + CARD_PAD, y + 7, 18, 18, () -> profileFromPost(post, name));
 
         Component nameText = Component.literal(name).withStyle(s -> s.withBold(true));
         int nameW = Math.min(this.font.width(nameText), w - 60);
         boolean nameHovered = UiRender.inside(mx, my, x + 31, y + 6, nameW, 10);
         UiRender.text(g, this.font, nameText, x + 31, y + 7, nameHovered ? Theme.ACCENT_HOVER : Theme.TEXT);
-        hits.add(x + 31, y + 6, nameW, 10, () -> showProfile(name));
+        hits.add(x + 31, y + 6, nameW, 10, () -> profileFromPost(post, name));
 
         String meta = ago(post.created_at);
         UiRender.text(g, this.font, meta, x + 31, y + 18, Theme.TEXT_MUTED);
@@ -1144,6 +1177,7 @@ public class CraftShotScreen extends UiScreen {
     @Override
     public void tick() {
         super.tick();
+        CraftShotTelemetry.tick();
         if (pendingOpen != null && System.currentTimeMillis() - pendingOpenAt >= DOUBLE_CLICK_MS) {
             Runnable action = pendingOpen;
             pendingOpen = null;
@@ -1346,6 +1380,7 @@ public class CraftShotScreen extends UiScreen {
 
     @Override
     protected boolean onMouseClicked(double mx, double my, int button) {
+        CraftShotTelemetry.activity();
         lastMouseX = mx;
         lastMouseY = my;
         // The mouse's back button: closes the panel, else one page back
@@ -1399,6 +1434,7 @@ public class CraftShotScreen extends UiScreen {
 
     @Override
     protected boolean onScroll(double mx, double my, double amount) {
+        CraftShotTelemetry.activity();
         if (viewer != null || prompt != null) return true;
         if (emojiPicker.isOpen() && emojiPicker.scroll(mx, my, amount)) return true;
         if (detail != null && detail.scrolled(mx, my, amount)) return true;
@@ -1408,6 +1444,7 @@ public class CraftShotScreen extends UiScreen {
 
     @Override
     protected boolean onKey(int key) {
+        CraftShotTelemetry.activity();
         if (viewer != null) return viewer.key(key);
         if (prompt != null) {
             if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {

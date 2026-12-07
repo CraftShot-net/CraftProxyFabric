@@ -29,6 +29,10 @@ class CraftShotViewer {
         this.viewer = new ImageViewer(urls, index, s::copy, s::openLink);
     }
 
+    String guid() {
+        return post.guid;
+    }
+
     void draw(Gfx g, int mx, int my, int width, int height) {
         viewer.draw(g, s.font(), mx, my, width, height);
         if (viewer.isClosed()) {

@@ -5,6 +5,8 @@ import net.craftproxy.mod.client.MCTunnelClient;
 import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.config.ClientSettings;
+import net.craftproxy.mod.client.config.Endpoints;
+import net.craftproxy.mod.client.craftshot.CraftShotApi;
 import net.craftproxy.mod.client.config.ClientSettings.Toggle;
 import net.craftproxy.mod.client.screenshots.ScreenshotUploads;
 import net.craftproxy.mod.client.ui.Anim;
@@ -32,7 +34,7 @@ public class SettingsScreen extends UiScreen {
     private static final String TRANSLATION_PREFIX = "screen.craftproxy.settings.";
 
     private enum Category {
-        PRIVACY("privacy", Icon.LOCK, Toggle.APPEAR_OFFLINE, Toggle.SHOW_MY_BADGE, Toggle.DISCORD_PRESENCE, Toggle.DISCORD_SHOW_SERVER, Toggle.WORLD_GROUPS),
+        PRIVACY("privacy", Icon.LOCK, Toggle.APPEAR_OFFLINE, Toggle.SHOW_MY_BADGE, Toggle.DISCORD_PRESENCE, Toggle.DISCORD_SHOW_SERVER, Toggle.WORLD_GROUPS, Toggle.CRAFTSHOT_TELEMETRY),
         NOTIFICATIONS("notifications", Icon.BELL, Toggle.MESSAGE_TOASTS, Toggle.WORLD_INVITE_TOASTS, Toggle.CRAFTSHOT_TOASTS, Toggle.DESKTOP_NOTIFICATIONS, Toggle.TASKBAR_BADGE),
         COSMETICS("cosmetics", Icon.CAPE, Toggle.SHOW_OWN_CAPE, Toggle.SHOW_OWN_NAMETAG, Toggle.SHOW_OTHER_CAPES, Toggle.SHOW_OTHER_BADGES),
         SCREENSHOTS("screenshots", Icon.CAMERA, Toggle.SCREENSHOT_MANAGER_LINK, Toggle.SCREENSHOT_UPLOAD),
@@ -206,6 +208,31 @@ public class SettingsScreen extends UiScreen {
             });
         }
 
+        // Legal pages, like other mods with online services: CraftProxy's imprint and privacy policy, and CraftShot's for
+        // friends, chat, screenshots and in-game CraftShot
+        String craftProxy = Endpoints.craftProxyWebsite();
+        String[][] links = {
+                {trs("legal.imprint"), craftProxy + "/imprint"},
+                {trs("legal.privacy_craftproxy"), craftProxy + "/privacy-policy"},
+                {trs("legal.privacy_craftshot"), Endpoints.craftShot() + "/privacy-policy?lang=" + CraftShotApi.language()},
+        };
+        int ly = bottom - 16 - links.length * 11;
+        for (String[] link : links) {
+            String label = UiRender.ellipsize(this.font, link[0], catW - 16);
+            int lw = this.font.width(label);
+            boolean hovered = UiRender.inside(mx, my, wx + 9, ly - 1, lw + 2, 10);
+            UiRender.text(g, this.font, label, wx + 10, ly, hovered ? Theme.TEXT : Theme.TEXT_MUTED);
+            if (hovered) {
+                UiRender.fill(g, wx + 10, ly + 9, wx + 10 + lw, ly + 10, Theme.TEXT);
+                showTooltip(link[1]);
+            }
+            String url = link[1];
+            hits.add(wx + 9, ly - 1, lw + 2, 10, () -> {
+                UiButton.playClick();
+                ClientCompat.openLink(this, url);
+            });
+            ly += 11;
+        }
         UiRender.text(g, this.font, UiRender.ellipsize(this.font, "CraftProxy " + modVersion(), catW - 16), wx + 10, bottom - 14, Theme.withAlpha(Theme.TEXT_MUTED, 0xA0));
     }
 
