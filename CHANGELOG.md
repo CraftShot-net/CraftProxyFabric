@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.0
+
+- CraftShot in game: press J, or use the new button in the title and pause menus, to open your feed, explore, the posts from the server you are on, notifications, search and your profile without leaving Minecraft.
+- Like, comment, reply, repost, save and report posts, write text posts, edit or delete your own, and follow players. Profiles show the 3D skin, online status, bio, links and posts.
+- Toasts for new comments, mentions and followers on CraftShot. Turn them off in Settings > Notifications.
+- Post screenshots straight from the screenshot manager: pick up to 10 and add a caption. Uploads now open in game instead of the browser.
+- Emoji in chat, with a picker and color emoji that show everywhere in the game.
+- React to messages, report messages and players, join the server a friend is playing on, and send a screenshot to a friend or group without posting it publicly.
+- CraftProxy now updates itself: new versions are downloaded from Modrinth in the background and installed when you close Minecraft. Turn it off in Settings > Updates.
+- New privacy setting "CraftShot usage data": CraftShot measures how long you look at posts in game to rank your feed. Turn it off and nothing is measured or sent.
+- The settings link the imprint and the privacy policies of CraftProxy and CraftShot.
+- On Windows, messages and world invites while Minecraft is in the background now play a short sound instead of a "Windows PowerShell" notification. The setting is now called "Background alerts".
+- The in-game CraftShot fits small screens and high GUI scales.
+
 ## 1.6.0
 
 - New screenshot manager: browse all your screenshots in game, view them large with zoom and pan, and step through them with the arrow keys. Open it from the title screen, the pause menu, an optional hotkey or the new [Open] link on the "Saved screenshot" chat message.
