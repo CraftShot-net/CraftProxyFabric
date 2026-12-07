@@ -18,14 +18,34 @@ import java.util.List;
  * @param deleted      {@code true} for a deleted message that only stays as a placeholder (no text, no images)
  * @param senderName   Minecraft name of the sender, {@code null} when unknown (needed in group chats)
  * @param senderUuid   Minecraft UUID of the sender, {@code null} when unknown
+ * @param reactions    emoji reactions in the order they were first used, never {@code null}
  */
 public record ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
-                          List<String> images, long editedAt, boolean deleted, String senderName, String senderUuid) {
+                          List<String> images, long editedAt, boolean deleted, String senderName, String senderUuid,
+                          List<Reaction> reactions) {
     public enum State {SENDING, SENT, FAILED}
+
+    /** One emoji under a message and who reacted with it. */
+    public record Reaction(String emoji, List<Integer> userIds, List<String> usernames) {
+        public Reaction {
+            userIds = userIds == null ? List.of() : List.copyOf(userIds);
+            usernames = usernames == null ? List.of() : List.copyOf(usernames);
+        }
+
+        public boolean by(int userId) {
+            return userIds.contains(userId);
+        }
+    }
 
     public ChatMessage {
         images = images == null || deleted ? List.of() : List.copyOf(images);
         text = text == null || deleted ? "" : text;
+        reactions = reactions == null || deleted ? List.of() : List.copyOf(reactions);
+    }
+
+    public ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
+                       List<String> images, long editedAt, boolean deleted, String senderName, String senderUuid) {
+        this(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, List.of());
     }
 
     public ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
@@ -43,11 +63,15 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
     }
 
     public ChatMessage withState(State state) {
-        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid);
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions);
     }
 
     public ChatMessage withText(String text, long editedAt) {
-        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid);
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions);
+    }
+
+    public ChatMessage withReactions(List<Reaction> reactions) {
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions);
     }
 
     /** The placeholder that stays in the conversation once the message was deleted. */

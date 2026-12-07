@@ -98,6 +98,7 @@ public class ScreenshotsScreen extends UiScreen {
     private UiButton nextButton;
     private UiButton editButton;
     private UiButton uploadButton;
+    private UiButton shareButton;
     private UiButton copyLinkButton;
     private UiButton openLinkButton;
     private UiButton deleteButton;
@@ -170,6 +171,10 @@ public class ScreenshotsScreen extends UiScreen {
         uploadButton = new UiButton(tr("upload"), Icon.UPLOAD, UiButton.Style.PRIMARY, this::uploadCurrent)
                 .enabledWhen(() -> ClientSettings.get(Toggle.SCREENSHOT_UPLOAD))
                 .tooltip(() -> ClientSettings.get(Toggle.SCREENSHOT_UPLOAD) ? trs("upload.tooltip") : trs("upload.disabled"));
+        shareButton = new UiButton(tr("share"), Icon.SEND, UiButton.Style.SECONDARY, () -> {
+            Shot shot = current();
+            if (shot != null) SocialScreen.shareImage(shot.path());
+        }).enabledWhen(() -> !busy).tooltip(() -> trs("share.tooltip"));
         copyLinkButton = new UiButton(tr("copy_link"), Icon.COPY, UiButton.Style.SECONDARY, () -> {
             String url = currentUrl();
             if (url != null) copyToClipboard(url);
@@ -362,7 +367,8 @@ public class ScreenshotsScreen extends UiScreen {
                 .add(trs("edit"), Icon.PENCIL, () -> {
                     index = i;
                     openEditor(shot);
-                });
+                })
+                .add(trs("share"), Icon.SEND, () -> SocialScreen.shareImage(shot.path()));
         if (!ScreenshotUploads.craftShotModInstalled()) {
             String url = ScreenshotUploads.uploadedUrl(shot.path().toFile());
             // Always listed, so it is clear where uploading lives; an uploaded shot says so instead of uploading twice.
@@ -662,6 +668,7 @@ public class ScreenshotsScreen extends UiScreen {
         String url = ScreenshotUploads.uploadedUrl(file);
         toolbar.clear();
         toolbar.add(editButton);
+        toolbar.add(shareButton);
         if (!ScreenshotUploads.craftShotModInstalled()) {
             if (url != null) {
                 toolbar.add(copyLinkButton);
@@ -700,6 +707,7 @@ public class ScreenshotsScreen extends UiScreen {
 
     private Component labelOf(UiButton button) {
         if (button == editButton) return tr("edit");
+        if (button == shareButton) return tr("share");
         if (button == uploadButton) return tr("upload");
         if (button == copyLinkButton) return tr("copy_link");
         if (button == openLinkButton) return tr("open_link");
@@ -708,6 +716,7 @@ public class ScreenshotsScreen extends UiScreen {
 
     private Icon iconOf(UiButton button) {
         if (button == editButton) return Icon.PENCIL;
+        if (button == shareButton) return Icon.SEND;
         if (button == uploadButton) return Icon.UPLOAD;
         if (button == copyLinkButton) return Icon.COPY;
         if (button == openLinkButton) return Icon.WORLD;

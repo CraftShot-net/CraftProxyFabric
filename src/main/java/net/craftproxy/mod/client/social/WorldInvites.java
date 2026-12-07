@@ -107,29 +107,30 @@ public final class WorldInvites {
 
     /** Leaves the current world/tunnel and connects to the invite's tunnel address. */
     public static void join(FriendManager.WorldInviteDto invite) {
-        Minecraft mc = Minecraft.getInstance();
         if (FriendManager.isInitialized()) FriendManager.getInstance().dismissWorldInvite(invite);
+        joinServer(invite.worldName(), invite.tunnel_ip());
+    }
+
+    /** Leaves the current world or server and connects to {@code address}, shown as {@code name} while connecting. */
+    public static void joinServer(String name, String address) {
+        Minecraft mc = Minecraft.getInstance();
         ClientCompat.setScreen(null);
         ClientCompat.disconnectLevel(mc);
         if (MCTunnelClient.getInstance().getTunnelClient().isConnected()) {
             MCTunnelClient.getInstance().getTunnelClient().disconnect();
         }
 
-        ServerAddress address = ServerAddress.parseString(invite.tunnel_ip());
+        ServerAddress serverAddress = ServerAddress.parseString(address);
         //? if >=1.20.2 {
-        ServerData serverData = new ServerData(
-                invite.worldName(),
-                invite.tunnel_ip(),
-                ServerData.Type.OTHER
-        );
+        ServerData serverData = new ServerData(name, address, ServerData.Type.OTHER);
         //?} else {
-        /*ServerData serverData = new ServerData(invite.worldName(), invite.tunnel_ip(), false);
+        /*ServerData serverData = new ServerData(name, address, false);
         *///?}
 
         ConnectScreen.startConnecting(
                 new TitleScreen(),
                 mc,
-                address,
+                serverAddress,
                 serverData,
                 //? if >=1.20.5 {
                 false,

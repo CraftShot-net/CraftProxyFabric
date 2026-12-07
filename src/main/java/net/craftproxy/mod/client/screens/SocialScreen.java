@@ -9,6 +9,7 @@ import net.craftproxy.mod.client.chat.ChatMessage;
 import net.craftproxy.mod.client.chat.ChatSendException;
 import net.craftproxy.mod.client.chat.ChatService;
 import net.craftproxy.mod.client.chat.ChatServices;
+import net.craftproxy.mod.client.chat.Emojis;
 import net.craftproxy.mod.client.chat.LinkPreviews;
 import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.config.ClientSettings;
@@ -24,6 +25,7 @@ import net.craftproxy.mod.client.managers.ModBadgeManager;
 import net.craftproxy.mod.client.social.WorldInvites;
 import net.craftproxy.mod.client.ui.Anim;
 import net.craftproxy.mod.client.ui.ContextMenu;
+import net.craftproxy.mod.client.ui.EmojiPicker;
 import net.craftproxy.mod.client.ui.Hits;
 import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.ui.ImageViewer;
@@ -37,6 +39,7 @@ import net.craftproxy.mod.client.ui.UiTextField;
 import net.craftproxy.mod.client.utils.SkinManager;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
@@ -92,6 +95,28 @@ public class SocialScreen extends UiScreen {
         screen.openConversation(friendId);
     }
 
+    /**
+     * Opens the social screen to send {@code image} (a screenshot) in a chat: the player picks the friend
+     * or group, and the image waits in that chat's composer like any attached image (a DM, not a public post).
+     */
+    public static void shareImage(Path image) {
+        SocialScreen screen = getInstance();
+        if (ClientCompat.currentScreen() != screen) {
+            ClientCompat.setScreen(screen);
+        }
+        screen.startShare(image);
+    }
+
+    private void startShare(Path image) {
+        if (chatField == null) return;
+        closeGroupView();
+        stopEditing();
+        clearTextSelection();
+        if (selectedFriendId >= 0) drafts.put(selectedFriendId, chatField.getValue());
+        selectedFriendId = -1;
+        pendingShare = image;
+    }
+
     // --- Layout constants ---
     private static final int SECTION_H = 18;
     private static final int FRIEND_H = 26;
@@ -102,6 +127,8 @@ public class SocialScreen extends UiScreen {
     private static final int CHAT_HEADER_H = 36;
     /** Sender name above the first bubble of a run in group chats. */
     private static final int SENDER_H = 11;
+    /** Row of reaction chips under a bubble. */
+    private static final int REACTION_H = 14;
     private static final int GROUP_ROW_H = 22;
     private static final int COMPOSER_H = 20;
     private static final int ATTACH_STRIP_H = 38;
@@ -175,6 +202,12 @@ public class SocialScreen extends UiScreen {
     private ChatMessage editingMessage;
     private String editDraft;
     private boolean savingEdit;
+    /** Emoji for the composer, or for reacting to {@link #reactingTo}. */
+    private final EmojiPicker emojiPicker = new EmojiPicker();
+    /** Where the last click went, so menus opened from a menu entry appear there too. */
+    private double lastMouseX, lastMouseY;
+    /** Screenshot waiting for the player to pick the chat it goes to (from the screenshot manager). */
+    private Path pendingShare;
 
     /** The chat pane shows the group editor instead of a chat: a new group, or members and name of the selected one. */
     private enum GroupView {CREATE, MANAGE}
@@ -196,6 +229,7 @@ public class SocialScreen extends UiScreen {
     private UiButton addButton;
     private UiButton sendButton;
     private UiButton imageButton;
+    private UiButton emojiButton;
     private UiButton inviteButton;
     private UiButton moreButton;
     private UiTextField groupNameField;
@@ -274,6 +308,8 @@ public class SocialScreen extends UiScreen {
         imageButton = UiButton.icon(Icon.IMAGE, UiButton.Style.GHOST, null, this::pickImages)
                 .enabledWhen(() -> !uploading && pending().size() < chat().maxImages())
                 .tooltip(() -> trs("chat.attach.tooltip"));
+        emojiButton = UiButton.icon(Icon.SMILE, UiButton.Style.GHOST, null, this::toggleComposerEmoji)
+                .tooltip(() -> trs("emoji.tooltip"));
         inviteButton = new UiButton(tr("invite.button"), Icon.WORLD, UiButton.Style.PRIMARY, () -> {
             UserDto friend = selectedFriend();
             if (friend != null) inviteFriend(friend);
@@ -324,8 +360,9 @@ public class SocialScreen extends UiScreen {
         composerHasImageButton = chat().supportsImages();
         int fieldX = px + 10 + (composerHasImageButton ? 24 : 0);
         imageButton.bounds(px + 10, composerY, 20, COMPOSER_H);
-        chatField.setBounds(fieldX, composerY, px + pw - 10 - 26 - fieldX, COMPOSER_H);
+        chatField.setBounds(fieldX, composerY, px + pw - 10 - 26 - 22 - fieldX, COMPOSER_H);
         sendButton.bounds(px + pw - 10 - 22, composerY, 22, COMPOSER_H);
+        emojiButton.bounds(sendButton.x - 22, composerY, 20, COMPOSER_H);
 
         groupCloseButton.bounds(px + pw - 26, headerBottom + 9, 18, 18);
         int saveW = Math.max(UiButton.widthFor(this.font, tr("group.create"), Icon.CHECK),
@@ -373,6 +410,8 @@ public class SocialScreen extends UiScreen {
         FriendManager manager = friendManager();
         if (manager != null) manager.setScreenOpen(false);
         if (selectedFriendId >= 0 && chatField != null) drafts.put(selectedFriendId, chatField.getValue());
+        pendingShare = null;
+        emojiPicker.close();
     }
 
     private static <T> void replace(List<T> target, List<T> fresh) {
@@ -651,6 +690,19 @@ public class SocialScreen extends UiScreen {
         lastMessageCount = -1;
         chatAppear.set(0.0F);
         this.setFocused(chatField.box);
+        attachPendingShare(key);
+    }
+
+    /** The screenshot from {@link #shareImage} goes into the chat the player just picked. */
+    private void attachPendingShare(int key) {
+        if (pendingShare == null) return;
+        Path image = pendingShare;
+        pendingShare = null;
+        if (!chat().supportsImages()) {
+            showNotice(tr("share.unsupported"), Icon.CLOSE, Theme.DANGER);
+            return;
+        }
+        addImageFiles(key, List.of(image));
     }
 
     /** Selects the conversation with {@code friendId} (or group key), even if the list has not arrived yet. */
@@ -803,10 +855,119 @@ public class SocialScreen extends UiScreen {
         if (withCopy && !message.text().isBlank()) {
             menu.add(trs("chat.copy"), Icon.COPY, () -> copyToClipboard(message.text()));
         }
+        if (canReact(message)) {
+            menu.add(trs("chat.react"), Icon.SMILE, () -> openReactionPicker(message, (int) lastMouseX, (int) lastMouseY));
+        }
         if (canEdit(message)) {
             menu.add(trs("chat.edit"), Icon.PENCIL, () -> startEditing(message));
             menu.danger(trs("chat.delete"), Icon.TRASH, () -> confirmDelete(message));
         }
+        if (!message.outgoing() && !message.deleted() && chat().supportsReports()) {
+            menu.separator().danger(trs("report.message"), Icon.FLAG,
+                    () -> openReportReasons(trs("report.message"), (int) lastMouseX, (int) lastMouseY,
+                            reason -> chat().reportMessage(message, reason)));
+        }
+    }
+
+    // --- Reactions and emoji ---
+
+    private boolean canReact(ChatMessage message) {
+        return message != null && chat().supportsReactions() && !message.deleted()
+                && message.state() == ChatMessage.State.SENT;
+    }
+
+    private int reactionRowH(ChatMessage message) {
+        return message.reactions().isEmpty() ? 0 : REACTION_H;
+    }
+
+    private void toggleComposerEmoji() {
+        if (emojiPicker.isOpen() && !emojiPicker.isReactionMode()) {
+            emojiPicker.close();
+            return;
+        }
+        emojiPicker.open(emojiButton.x + emojiButton.w - EmojiPicker.WIDTH, emojiButton.y - 3, this.width, this.height, false, emoji -> {
+            chatField.box.insertText(emoji);
+            this.setFocused(chatField.box);
+        });
+    }
+
+    private void openReactionPicker(ChatMessage message, int x, int y) {
+        emojiPicker.open(x, y - 2, this.width, this.height, true, emoji -> toggleReaction(message, emoji));
+    }
+
+    /** Adds the player's reaction, or takes it back when it is already there. */
+    private void toggleReaction(ChatMessage message, String emoji) {
+        chat().react(message, emoji).exceptionally(error -> {
+            this.minecraft.execute(() -> showNotice(tr("notice.react_failed"), Icon.CLOSE, Theme.DANGER));
+            return null;
+        });
+    }
+
+    /** Chips under a bubble: emoji and count, the player's own highlighted; a click toggles, hover names who. */
+    private void drawReactions(Gfx g, ChatMessage message, int anchor, boolean out, int y, boolean inChat, int mx, int my) {
+        int me = chat().myUserId();
+        List<ChatMessage.Reaction> reactions = message.reactions();
+        int[] widths = new int[reactions.size()];
+        int total = 0;
+        for (int i = 0; i < reactions.size(); i++) {
+            ChatMessage.Reaction reaction = reactions.get(i);
+            widths[i] = 5 + this.font.width(Emojis.component(reaction.emoji())) + 3
+                    + this.font.width(String.valueOf(reaction.userIds().size())) + 5;
+            total += widths[i] + (i > 0 ? 3 : 0);
+        }
+        int x = out ? anchor - total : anchor;
+        for (int i = 0; i < reactions.size(); i++) {
+            ChatMessage.Reaction reaction = reactions.get(i);
+            boolean mine = reaction.by(me);
+            int w = widths[i];
+            boolean hovered = inChat && UiRender.inside(mx, my, x, y, w, REACTION_H - 2);
+            float t = hover.update("react:" + message.id() + ":" + reaction.emoji(), hovered);
+            int bg = mine ? Theme.mix(Theme.ACCENT_DIM, Theme.ACCENT, t * 0.4F) : Theme.mix(Theme.SURFACE, Theme.SURFACE_HOVER, t);
+            UiRender.card(g, x, y, w, REACTION_H - 2, 4, bg, mine ? Theme.ACCENT : Theme.BORDER);
+            UiRender.text(g, this.font, Emojis.component(reaction.emoji()), x + 5, y + 2, Theme.TEXT);
+            int countX = x + 5 + this.font.width(Emojis.component(reaction.emoji())) + 3;
+            UiRender.text(g, this.font, String.valueOf(reaction.userIds().size()), countX, y + 2,
+                    mine ? Theme.TEXT : Theme.TEXT_SECONDARY);
+            if (hovered && !reaction.usernames().isEmpty()) showTooltip(String.join(", ", reaction.usernames()));
+            if (canReact(message)) {
+                String emoji = reaction.emoji();
+                hits.add(x, y, w, REACTION_H - 2, () -> {
+                    UiButton.playClick();
+                    toggleReaction(message, emoji);
+                });
+            }
+            x += w + 3;
+        }
+    }
+
+    // --- Reports ---
+
+    /** Second menu with the reasons; the report goes to CraftShot's moderators (Discord). */
+    private void openReportReasons(String title, int x, int y,
+                                   java.util.function.Function<ChatService.ReportReason, CompletableFuture<Void>> send) {
+        ContextMenu menu = new ContextMenu().header(title);
+        for (ChatService.ReportReason reason : ChatService.ReportReason.values()) {
+            menu.add(trs("report.reason." + reason.key()), Icon.FLAG, () -> send.apply(reason)
+                    .whenComplete((ignored, error) -> this.minecraft.execute(() -> {
+                        if (error == null) showNotice(tr("notice.reported"), Icon.CHECK, Theme.SUCCESS);
+                        else showNotice(tr("notice.report_failed"), Icon.CLOSE, Theme.DANGER);
+                    })));
+        }
+        openContextMenu(menu, x, y);
+    }
+
+    private void addReportPlayer(ContextMenu menu, String name) {
+        if (!chat().supportsReports()) return;
+        menu.danger(trs("report.player"), Icon.FLAG, () -> openReportReasons(trs("report.player_named", name),
+                (int) lastMouseX, (int) lastMouseY, reason -> chat().reportPlayer(name, reason)));
+    }
+
+    private void openPlayerMenu(String name, int x, int y) {
+        ContextMenu menu = new ContextMenu().header(name)
+                .add(trs("menu.copy_name"), Icon.COPY, () -> copyToClipboard(name));
+        if (chat().supportsReports()) menu.separator();
+        addReportPlayer(menu, name);
+        openContextMenu(menu, x, y);
     }
 
     /** Drops selection and edit mode when their message was deleted (here or on another device). */
@@ -863,7 +1024,7 @@ public class SocialScreen extends UiScreen {
                 int width = 0;
                 while (end < paragraphEnd) {
                     int next = text.offsetByCodePoints(end, 1);
-                    int w = this.font.width(text.substring(end, next));
+                    int w = textWidth(text.substring(end, next));
                     if (width + w > maxW && end > start) break;
                     width += w;
                     end = next;
@@ -900,13 +1061,17 @@ public class SocialScreen extends UiScreen {
         for (LinkPreviews.Link link : links) {
             int from = Math.max(link.start(), start), to = Math.min(link.end(), end);
             if (from >= to) continue;
-            if (from > pos) line.append(Component.literal(text.substring(pos, from)));
-            line.append(Component.literal(text.substring(from, to))
-                    .withStyle(st -> st.withUnderlined(true).withColor(color)));
+            if (from > pos) line.append(Emojis.component(text.substring(pos, from)));
+            line.append(Emojis.component(text.substring(from, to), Style.EMPTY.withUnderlined(true).withColor(color)));
             pos = to;
         }
-        if (pos < end) line.append(Component.literal(text.substring(pos, end)));
+        if (pos < end) line.append(Emojis.component(text.substring(pos, end)));
         return line.getVisualOrderText();
+    }
+
+    /** Width of message text as {@link #lineText} draws it, emoji included. */
+    private int textWidth(String text) {
+        return this.font.width(Emojis.component(text));
     }
 
     /** Cursor position (offset between two characters) nearest to the mouse; above/below the text clamps to its ends. */
@@ -923,7 +1088,7 @@ public class SocialScreen extends UiScreen {
         int x = 0;
         for (int k = s; k < e; ) {
             int next = text.offsetByCodePoints(k, 1);
-            int w = this.font.width(text.substring(k, next));
+            int w = textWidth(text.substring(k, next));
             if (dx < x + w / 2.0) return k;
             x += w;
             k = next;
@@ -943,7 +1108,7 @@ public class SocialScreen extends UiScreen {
         int x = 0;
         for (int k = item.lineStarts()[line]; k < item.lineEnds()[line]; ) {
             int next = text.offsetByCodePoints(k, 1);
-            x += this.font.width(text.substring(k, next));
+            x += textWidth(text.substring(k, next));
             if (dx < x) return k;
             k = next;
         }
@@ -1036,8 +1201,8 @@ public class SocialScreen extends UiScreen {
             boolean continues = b > e && a <= e && i + 1 < starts.length;
             if (from >= to && !continues) continue;
             if (from > to) continue;
-            int x0 = bx + 6 + this.font.width(text.substring(s, from));
-            int x1 = bx + 6 + this.font.width(text.substring(s, to)) + (continues ? 3 : 0);
+            int x0 = bx + 6 + textWidth(text.substring(s, from));
+            int x1 = bx + 6 + textWidth(text.substring(s, to)) + (continues ? 3 : 0);
             UiRender.fill(g, x0, ty - 1, x1, ty + 9, color);
         }
     }
@@ -1234,12 +1399,44 @@ public class SocialScreen extends UiScreen {
         String reason = inviteBlockReason(friend);
         ContextMenu menu = new ContextMenu()
                 .header(friend.name())
-                .add(trs("menu.message"), Icon.CHAT, () -> selectFriend(friend))
-                .add(trs("menu.invite"), Icon.WORLD, reason == null, reason, () -> inviteFriend(friend))
-                .add(trs("menu.copy_name"), Icon.COPY, () -> copyToClipboard(friend.name()))
-                .separator()
-                .danger(trs("menu.remove"), Icon.USER_REMOVE, () -> confirmRemove(friend));
+                .add(trs("menu.message"), Icon.CHAT, () -> selectFriend(friend));
+        String server = joinableServer(friend);
+        if (server != null) {
+            String block = joinServerBlockReason(server);
+            menu.add(trs("menu.join_server"), Icon.PLAY, block == null, block, () -> joinFriendServer(friend, server));
+        }
+        menu.add(trs("menu.invite"), Icon.WORLD, reason == null, reason, () -> inviteFriend(friend))
+                .add(trs("menu.copy_name"), Icon.COPY, () -> copyToClipboard(friend.name()));
+        if (server != null) menu.add(trs("menu.copy_server"), Icon.COPY, () -> copyToClipboard(server));
+        menu.separator();
+        addReportPlayer(menu, friend.name());
+        menu.danger(trs("menu.remove"), Icon.USER_REMOVE, () -> confirmRemove(friend));
         openContextMenu(menu, x, y);
+    }
+
+    // --- Joining a friend's server ---
+
+    /** Server address the friend plays on, {@code null} when they are offline, in singleplayer or hide it. */
+    private String joinableServer(UserDto friend) {
+        if (!isOnline(friend.name())) return null;
+        String server = serverByName.get(friend.name());
+        return server == null || server.isBlank() ? null : server;
+    }
+
+    private String joinServerBlockReason(String server) {
+        String current = FriendManager.currentServerAddress();
+        if (current != null && server.equalsIgnoreCase(current)) return trs("join_server.already_there");
+        return null;
+    }
+
+    private void joinFriendServer(UserDto friend, String server) {
+        if (joinServerBlockReason(server) != null) return;
+        if (this.minecraft.level != null) {
+            openDialog(new UiDialog(tr("join_server.title"), tr("join_server.message", server, friend.name()),
+                    tr("join.confirm"), false, () -> WorldInvites.joinServer(server, server)));
+        } else {
+            WorldInvites.joinServer(server, server);
+        }
     }
 
     private void openRequestMenu(UserDto request, int x, int y) {
@@ -1248,7 +1445,8 @@ public class SocialScreen extends UiScreen {
                 .add(trs("request.accept"), Icon.CHECK, () -> answerRequest(request, true))
                 .add(trs("menu.copy_name"), Icon.COPY, () -> copyToClipboard(request.name()))
                 .separator()
-                .danger(trs("request.decline"), Icon.CLOSE, () -> answerRequest(request, false)), x, y);
+                .danger(trs("request.decline"), Icon.CLOSE, () -> answerRequest(request, false))
+                .also(menu -> addReportPlayer(menu, request.name())), x, y);
     }
 
     private void openInviteMenu(WorldInviteDto invite, int x, int y) {
@@ -1874,7 +2072,8 @@ public class SocialScreen extends UiScreen {
         String sub = trs(requested ? "here.requested" : "here.subtitle");
         UiRender.text(g, this.font, UiRender.ellipsize(this.font, sub, textW), x + 30, y + 14, Theme.TEXT_MUTED);
 
-        if (canDm) hits.add(x, y, w, FRIEND_H, () -> selectFriend(user));
+        hits.add(x, y, w, FRIEND_H, canDm ? (cx, cy) -> selectFriend(user) : null,
+                (cx, cy) -> openPlayerMenu(user.name(), cx, cy));
         int bx = buttonsX;
         if (canDm) {
             miniButton(g, "here-dm:" + user.id(), bx, y + 6, Icon.CHAT, Theme.ACCENT, trs("menu.message"),
@@ -1985,6 +2184,8 @@ public class SocialScreen extends UiScreen {
         chatField.setVisible(hasFriend);
         sendButton.visible = hasFriend;
         imageButton.visible = hasFriend && composerHasImageButton && editingMessage == null;
+        emojiButton.visible = hasFriend;
+        if (!hasFriend && emojiPicker.isOpen()) emojiPicker.close();
         inviteButton.visible = hasFriend && friend != null;
         moreButton.visible = hasFriend;
         groupNameField.setVisible(groupView == GroupView.CREATE || (groupView == GroupView.MANAGE && isGroupOwner(group)));
@@ -1996,7 +2197,7 @@ public class SocialScreen extends UiScreen {
             return;
         }
         if (!hasFriend) {
-            drawNoChatState(g, px, pw);
+            drawNoChatState(g, px, pw, mx, my);
             return;
         }
 
@@ -2137,6 +2338,7 @@ public class SocialScreen extends UiScreen {
         sendButton.loading = uploading || savingEdit;
         chatField.draw(g, mx, my);
         if (imageButton.visible) drawButton(g, imageButton, mx, my);
+        drawButton(g, emojiButton, mx, my);
         drawButton(g, sendButton, mx, my);
     }
 
@@ -2284,6 +2486,10 @@ public class SocialScreen extends UiScreen {
             }
         }
         UiRender.head(g, SkinManager.getSkin(name, uuid).get().texture(), x + 4, y + 3, 16, bg);
+        if (row.kind() == GroupRowKind.MEMBER) {
+            String member = name;
+            hits.add(x, y, w, GROUP_ROW_H, null, (cx, cy) -> openPlayerMenu(member, cx, cy));
+        }
         String label = row.kind() == GroupRowKind.YOU ? trs("group.you_named", name) : name;
         int right = x + w - 4;
         boolean picked = row.kind() == GroupRowKind.PICK && groupPicks.contains(userId);
@@ -2422,9 +2628,19 @@ public class SocialScreen extends UiScreen {
         }
     }
 
-    private void drawNoChatState(Gfx g, int px, int pw) {
+    private void drawNoChatState(Gfx g, int px, int pw, int mx, int my) {
         int cx = px + pw / 2;
         int cy = headerBottom + (wy + wh - headerBottom) / 2 - 8;
+        if (pendingShare != null) {
+            UiRender.roundRect(g, cx - 20, cy - 44, 40, 40, 8, Theme.ACCENT_DIM);
+            Icon.IMAGE.drawCentered(g, cx, cy - 24, 3, Theme.ACCENT_HOVER);
+            drawCenteredBold(g, trs("share.title"), cx, cy + 6, Theme.TEXT);
+            UiRender.textCentered(g, this.font, trs("share.subtitle"), cx, cy + 19, Theme.TEXT_SECONDARY);
+            int cancelW = this.font.width(trs("share.cancel")) + 4 + Icon.CLOSE.width + 3 + 4;
+            barButton(g, "share:cancel", trs("share.cancel"), Icon.CLOSE, Theme.TEXT_SECONDARY, cx + cancelW / 2, cy + 33,
+                    mx, my, null, () -> pendingShare = null);
+            return;
+        }
         UiRender.roundRect(g, cx - 20, cy - 44, 40, 40, 8, Theme.ACCENT_DIM);
         Icon.CHAT.drawCentered(g, cx, cy - 24, 3, Theme.ACCENT_HOVER);
         drawCenteredBold(g, trs("nochat.title"), cx, cy + 6, Theme.TEXT);
@@ -2558,7 +2774,7 @@ public class SocialScreen extends UiScreen {
             boolean showMeta = lastOfGroup || message.edited();
             // In group chats the first bubble of someone else's run says who wrote it.
             boolean showSender = !grouped && !message.outgoing() && message.inGroup() && message.senderName() != null;
-            int h = bubbleH + (showMeta ? 11 : 0) + (showSender ? SENDER_H : 0);
+            int h = bubbleH + reactionRowH(message) + (showMeta ? 11 : 0) + (showSender ? SENDER_H : 0);
             items.add(new ChatItem(y, h, null, message, lines, bubbleW, bubbleH, textTop, images, showMeta,
                     preview, cardTop, cardW, cardH, lineStarts, lineEnds, links, showSender));
             y += h;
@@ -2617,14 +2833,31 @@ public class SocialScreen extends UiScreen {
                 openContextMenu(menu, cx, cy);
             });
         }
-        // Edit and delete appear beside an own message while the mouse is over it.
-        if (out && canEdit(message) && editingMessage == null && inChat
-                && UiRender.inside(mx, my, bx - 32, y, item.bubbleW() + 32, bubbleH)) {
+        // Edit, delete and react appear beside a message while the mouse is over it.
+        boolean canReact = canReact(message);
+        boolean ownActions = out && canEdit(message);
+        int actionsW = (ownActions ? 28 : 0) + (canReact ? 14 : 0);
+        if (actionsW > 0 && editingMessage == null && inChat && !emojiPicker.isOpen()
+                && UiRender.inside(mx, my, out ? bx - actionsW - 4 : bx, y, item.bubbleW() + actionsW + 4, bubbleH)) {
             int by = y + Math.min(2, Math.max(0, (bubbleH - 12) / 2));
-            int left2 = barButton(g, "msg:delete", null, Icon.TRASH, Theme.DANGER_HOVER, bx - 3, by, mx, my,
-                    trs("chat.delete"), () -> confirmDelete(message));
-            barButton(g, "msg:edit", null, Icon.PENCIL, Theme.TEXT_SECONDARY, left2 - 2, by, mx, my,
-                    trs("chat.edit"), () -> startEditing(message));
+            if (out) {
+                int left2 = bx - 3;
+                if (ownActions) {
+                    left2 = barButton(g, "msg:delete", null, Icon.TRASH, Theme.DANGER_HOVER, left2, by, mx, my,
+                            trs("chat.delete"), () -> confirmDelete(message));
+                    left2 = barButton(g, "msg:edit", null, Icon.PENCIL, Theme.TEXT_SECONDARY, left2 - 2, by, mx, my,
+                            trs("chat.edit"), () -> startEditing(message)) - 2;
+                }
+                if (canReact) {
+                    int rx = left2;
+                    barButton(g, "msg:react", null, Icon.SMILE, Theme.TEXT_SECONDARY, rx, by, mx, my,
+                            trs("chat.react"), () -> openReactionPicker(message, rx - 12, by));
+                }
+            } else if (canReact) {
+                int rx = bx + item.bubbleW() + 3 + 12;
+                barButton(g, "msg:react", null, Icon.SMILE, Theme.TEXT_SECONDARY, rx, by, mx, my,
+                        trs("chat.react"), () -> openReactionPicker(message, rx - 12, by));
+            }
         }
         if (item.images() != null) {
             // Inside a text bubble the images sit on the bubble color, alone on the window background.
@@ -2637,14 +2870,16 @@ public class SocialScreen extends UiScreen {
             UiRender.text(g, this.font, line, bx + 6, ty, deleted ? Theme.TEXT_MUTED : out ? Theme.TEXT_ON_ACCENT : Theme.TEXT);
             ty += 10;
         }
+        int reactH = reactionRowH(message);
+        if (reactH > 0) drawReactions(g, message, out ? right : bx, out, y + bubbleH + 2, inChat, mx, my);
         if (item.showMeta()) {
             String meta = Instant.ofEpochMilli(message.timestamp()).atZone(ZoneId.systemDefault()).format(TIME_FORMAT);
             if (message.state() == ChatMessage.State.SENDING) meta = trs("chat.sending");
             else if (message.state() == ChatMessage.State.FAILED) meta = trs("chat.failed");
             else if (message.edited()) meta += " " + trs("chat.edited");
             int color = message.state() == ChatMessage.State.FAILED ? Theme.DANGER_HOVER : Theme.TEXT_MUTED;
-            if (out) UiRender.textRight(g, this.font, meta, right - 2, y + bubbleH + 2, color);
-            else UiRender.text(g, this.font, meta, bx + 2, y + bubbleH + 2, color);
+            if (out) UiRender.textRight(g, this.font, meta, right - 2, y + bubbleH + reactH + 2, color);
+            else UiRender.text(g, this.font, meta, bx + 2, y + bubbleH + reactH + 2, color);
         }
         if (hovered && textBox != null && !selecting) {
             String link = linkAt(textBox, mx, my);
@@ -2758,6 +2993,13 @@ public class SocialScreen extends UiScreen {
         return super.hasOverlay() || viewer != null;
     }
 
+    /** The emoji picker floats above the chat, the composer field included. */
+    @Override
+    protected void drawForeground(Gfx g, int mouseX, int mouseY) {
+        emojiPicker.draw(g, this.font, mouseX, mouseY);
+        if (emojiPicker.hoverLabel != null) showTooltip(emojiPicker.hoverLabel);
+    }
+
     @Override
     protected void drawOverlay(Gfx g, int mouseX, int mouseY) {
         if (viewer != null && viewer.isClosed()) viewer = null;
@@ -2766,6 +3008,14 @@ public class SocialScreen extends UiScreen {
 
     @Override
     protected boolean onEscape() {
+        if (pendingShare != null) {
+            pendingShare = null;
+            return true;
+        }
+        if (emojiPicker.isOpen()) {
+            emojiPicker.close();
+            return true;
+        }
         if (viewer != null) {
             viewer = null;
             return true;
@@ -2820,6 +3070,17 @@ public class SocialScreen extends UiScreen {
 
     @Override
     protected boolean onMouseClicked(double mx, double my, int button) {
+        lastMouseX = mx;
+        lastMouseY = my;
+        if (emojiPicker.isOpen()) {
+            if (emojiPicker.contains(mx, my)) {
+                if (button == 0) emojiPicker.click(mx, my);
+                return true;
+            }
+            emojiPicker.close();
+            // The button that opened it only closes it; any other click goes on as usual.
+            if (emojiButton.visible && UiRender.inside(mx, my, emojiButton.x, emojiButton.y, emojiButton.w, emojiButton.h)) return true;
+        }
         if (viewer != null) {
             if (button == 0) viewer.click(mx, my);
             else viewer.close();
@@ -2830,7 +3091,7 @@ public class SocialScreen extends UiScreen {
             if (listScroll.mouseClicked(mx, my) || chatScroll.mouseClicked(mx, my)
                     || (groupView != null && groupScroll.mouseClicked(mx, my))) return true;
             if (imageButton.visible && imageButton.click(mx, my)) return true;
-            for (UiButton b : new UiButton[]{closeButton, settingsButton, addButton, groupButton, sendButton, inviteButton,
+            for (UiButton b : new UiButton[]{closeButton, settingsButton, addButton, groupButton, sendButton, emojiButton, inviteButton,
                     moreButton, groupSaveButton, groupCloseButton}) {
                 if (b.click(mx, my)) return true;
             }
@@ -2873,6 +3134,7 @@ public class SocialScreen extends UiScreen {
 
     @Override
     protected boolean onScroll(double mx, double my, double amount) {
+        if (emojiPicker.scroll(mx, my, amount)) return true;
         if (groupView != null && groupScroll.scroll(mx, my, amount)) return true;
         return listScroll.scroll(mx, my, amount) || chatScroll.scroll(mx, my, amount);
     }

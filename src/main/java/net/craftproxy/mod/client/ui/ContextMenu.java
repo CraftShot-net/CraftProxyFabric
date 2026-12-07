@@ -49,6 +49,12 @@ public class ContextMenu {
         return this;
     }
 
+    /** Lets a helper add entries without breaking the builder chain. */
+    public ContextMenu also(java.util.function.Consumer<ContextMenu> addEntries) {
+        addEntries.accept(this);
+        return this;
+    }
+
     public ContextMenu separator() {
         entries.add(new Entry(null, null, false, false, null, null));
         return this;

@@ -261,6 +261,78 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         });
     }
 
+    @Override
+    public boolean supportsReactions() {
+        return true;
+    }
+
+    @Override
+    public CompletableFuture<ChatMessage> react(ChatMessage message, String emoji) {
+        if (message.deleted() || parseId(message.id()) < 0 || emoji == null || emoji.isBlank()) {
+            return CompletableFuture.failedFuture(new ChatSendException(ChatSendException.Reason.FAILED, "Cannot react to this message"));
+        }
+        int friendId = message.friendId();
+        return CompletableFuture.supplyAsync(() -> {
+            Conversation conversation = conversations.get(friendId);
+            if (conversation == null) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, "Unknown conversation");
+            }
+            HttpUtils.Response raw;
+            try {
+                raw = api.post(messagePath(conversation, message) + "/reactions", Map.of("emoji", emoji));
+            } catch (HttpUtils.HttpUtilsException e) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, e.getMessage());
+            }
+            if (!raw.isSuccessful()) {
+                throw new ChatSendException(failureReason(raw), "Reaction failed (" + raw.status() + ")");
+            }
+            SendResponse response = raw.as(SendResponse.class);
+            if (response == null || response.message() == null) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, "Reaction failed");
+            }
+            ChatMessage stored = toChatMessage(response.message(), friendId);
+            // Only the reactions: a reaction never changes the text, and the cached message may be a placeholder.
+            if (updateMessage(conversation, message.id(), existing -> existing.withReactions(stored.reactions()))) {
+                notifyListeners(friendId);
+            }
+            return stored;
+        });
+    }
+
+    @Override
+    public boolean supportsReports() {
+        return true;
+    }
+
+    @Override
+    public CompletableFuture<Void> reportMessage(ChatMessage message, ReportReason reason) {
+        if (message.outgoing() || parseId(message.id()) < 0) {
+            return CompletableFuture.failedFuture(new ChatSendException(ChatSendException.Reason.FAILED, "Cannot report this message"));
+        }
+        return report("message", message.id(), reason);
+    }
+
+    @Override
+    public CompletableFuture<Void> reportPlayer(String username, ReportReason reason) {
+        return report("user", username, reason);
+    }
+
+    /** Goes to CraftShot's moderation, which posts it to the moderators' Discord channel. */
+    private CompletableFuture<Void> report(String type, String key, ReportReason reason) {
+        return CompletableFuture.runAsync(() -> {
+            HttpUtils.Response raw;
+            try {
+                raw = api.post("/api/v2/report", Map.of("type", type, "key", key, "reason", reason.key()));
+            } catch (HttpUtils.HttpUtilsException e) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, e.getMessage());
+            }
+            if (!raw.isSuccessful()) {
+                throw new ChatSendException(raw.status() == 429 ? ChatSendException.Reason.RATE_LIMITED
+                        : ChatSendException.Reason.FAILED, "Report failed (" + raw.status() + ")");
+            }
+        });
+    }
+
     private static String messagePath(Conversation conversation, ChatMessage message) {
         return "/api/v2/messages/" + conversation.conversationId + "/message/" + message.id();
     }
@@ -923,7 +995,8 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 parseTimestamp(message.edited_at(), 0L),
                 Boolean.TRUE.equals(message.deleted()),
                 sender == null ? null : sender.username(),
-                sender == null ? null : sender.uuid()
+                sender == null ? null : sender.uuid(),
+                reactions(message.reactions())
         );
     }
 
@@ -948,6 +1021,19 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
             }
         }
         return urls;
+    }
+
+    private static List<ChatMessage.Reaction> reactions(List<ReactionDto> reactions) {
+        if (reactions == null) {
+            return List.of();
+        }
+        List<ChatMessage.Reaction> result = new ArrayList<>();
+        for (ReactionDto reaction : reactions) {
+            if (reaction != null && reaction.emoji() != null && reaction.user_ids() != null && !reaction.user_ids().isEmpty()) {
+                result.add(new ChatMessage.Reaction(reaction.emoji(), reaction.user_ids(), reaction.usernames()));
+            }
+        }
+        return result;
     }
 
     /** List previews have no attachment paths; show a placeholder instead of an empty line. */
@@ -1025,7 +1111,11 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
 
     /** {@code deleted} is only set on placeholders ({@code include_deleted=1}). */
     private record MessageDto(int id, int conversation_id, int sender_id, String content, JsonElement attachments,
-                              String created_at, String edited_at, Boolean deleted, SenderDto sender) {
+                              String created_at, String edited_at, Boolean deleted, SenderDto sender,
+                              List<ReactionDto> reactions) {
+    }
+
+    private record ReactionDto(String emoji, List<Integer> user_ids, List<String> usernames) {
     }
 
     private static final class Conversation {

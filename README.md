@@ -75,3 +75,6 @@ variables/secrets, see `.env.template`).
 ## License
 
 CC0-1.0
+
+The chat emoji are [Twemoji](https://github.com/jdecked/twemoji) (© Twitter and other contributors),
+licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).

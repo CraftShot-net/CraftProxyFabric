@@ -113,6 +113,46 @@ public interface ChatService {
                 new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Deleting is not supported"));
     }
 
+    /** Whether the player may react to messages with emoji. */
+    default boolean supportsReactions() {
+        return false;
+    }
+
+    /**
+     * Adds the reaction {@code emoji} of the local player to {@code message}, or takes it back when it is
+     * already there; completes with the stored message.
+     */
+    default CompletableFuture<ChatMessage> react(ChatMessage message, String emoji) {
+        return CompletableFuture.failedFuture(
+                new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Reactions are not supported"));
+    }
+
+    /** Why a player or message is reported; the names are what CraftShot's moderation expects. */
+    enum ReportReason {
+        SPAM, HARASSMENT, INAPPROPRIATE, ILLEGAL, OTHER;
+
+        public String key() {
+            return name().toLowerCase(java.util.Locale.ROOT);
+        }
+    }
+
+    /** Whether players and received messages can be reported to the moderators. */
+    default boolean supportsReports() {
+        return false;
+    }
+
+    /** Reports a message someone else sent in one of the player's chats. */
+    default CompletableFuture<Void> reportMessage(ChatMessage message, ReportReason reason) {
+        return CompletableFuture.failedFuture(
+                new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Reports are not supported"));
+    }
+
+    /** Reports a player by Minecraft name. */
+    default CompletableFuture<Void> reportPlayer(String username, ReportReason reason) {
+        return CompletableFuture.failedFuture(
+                new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Reports are not supported"));
+    }
+
     // --- Group chats: addressed by ChatGroup#key() wherever the methods above take a friend id ---
 
     /** Whether the service has group chats at all. */

@@ -461,7 +461,7 @@ public class FriendManager {
      * Address of the multiplayer server the player is on, or {@code null} in singleplayer, in hosted
      * CraftProxy worlds (the address would let anyone in) and on LAN or local addresses.
      */
-    static String currentServerAddress() {
+    public static String currentServerAddress() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.getSingleplayerServer() != null || mc.getConnection() == null) return null;
         net.minecraft.client.multiplayer.ServerData server = mc.getCurrentServer();
