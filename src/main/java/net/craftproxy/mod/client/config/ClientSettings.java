@@ -60,7 +60,9 @@ public final class ClientSettings {
         SCREENSHOT_MANAGER_LINK("screenshot_manager_link", true),
         // Interface
         MENU_BUTTONS("menu_buttons", true),
-        COMPACT_MENU_BUTTONS("compact_menu_buttons", false);
+        COMPACT_MENU_BUTTONS("compact_menu_buttons", false),
+        // Updates: new versions come from Modrinth and are installed when the game closes (AutoUpdater)
+        AUTO_UPDATE("auto_update", true);
 
         public final String key;
         public final boolean defaultValue;

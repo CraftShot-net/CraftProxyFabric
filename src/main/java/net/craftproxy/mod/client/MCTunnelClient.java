@@ -28,6 +28,7 @@ import net.craftproxy.mod.client.screens.SocialScreen;
 import net.craftproxy.mod.client.social.WorldGroups;
 import net.craftproxy.mod.client.screens.WardrobeScreen;
 import net.craftproxy.mod.client.ui.Icon;
+import net.craftproxy.mod.client.update.AutoUpdater;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.craftproxy.mod.client.utils.SkinManager;
 import net.fabricmc.api.ClientModInitializer;
@@ -146,6 +147,7 @@ public class MCTunnelClient implements ClientModInitializer {
             authenticate(mc);
 
             if (ClientSettings.get(Toggle.DISCORD_PRESENCE)) DiscordRPCManager.init();
+            AutoUpdater.start();
         });
 
         ClientSettings.addListener(MCTunnelClient::onSettingChanged);

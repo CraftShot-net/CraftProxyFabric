@@ -38,7 +38,8 @@ public class SettingsScreen extends UiScreen {
         NOTIFICATIONS("notifications", Icon.BELL, Toggle.MESSAGE_TOASTS, Toggle.WORLD_INVITE_TOASTS, Toggle.CRAFTSHOT_TOASTS, Toggle.DESKTOP_NOTIFICATIONS, Toggle.TASKBAR_BADGE),
         COSMETICS("cosmetics", Icon.CAPE, Toggle.SHOW_OWN_CAPE, Toggle.SHOW_OWN_NAMETAG, Toggle.SHOW_OTHER_CAPES, Toggle.SHOW_OTHER_BADGES),
         SCREENSHOTS("screenshots", Icon.CAMERA, Toggle.SCREENSHOT_MANAGER_LINK, Toggle.SCREENSHOT_UPLOAD),
-        INTERFACE("interface", Icon.GRID, Toggle.MENU_BUTTONS, Toggle.COMPACT_MENU_BUTTONS);
+        INTERFACE("interface", Icon.GRID, Toggle.MENU_BUTTONS, Toggle.COMPACT_MENU_BUTTONS),
+        UPDATES("updates", Icon.RESET, Toggle.AUTO_UPDATE);
 
         final String key;
         final Icon icon;
