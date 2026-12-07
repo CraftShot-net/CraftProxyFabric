@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import net.craftproxy.mod.client.MCTunnelClient;
 import net.craftproxy.mod.client.chat.ChatAttachment;
 import net.craftproxy.mod.client.chat.ChatSendException;
@@ -13,13 +14,18 @@ import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.ClientSettings.Toggle;
 import net.craftproxy.mod.client.config.Endpoints;
+import net.craftproxy.mod.client.craftshot.CraftShotApi;
+import net.craftproxy.mod.client.craftshot.CraftShotLinks;
 import net.craftproxy.mod.client.images.ImageCodec;
+import net.craftproxy.mod.client.screens.CraftShotScreen;
 import net.craftproxy.mod.client.screens.ScreenshotsScreen;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -162,6 +168,9 @@ public final class ScreenshotUploads {
                 .then(ClientCommands.literal("view")
                         .then(ClientCommands.argument("id", IntegerArgumentType.integer(1))
                                 .executes(ctx -> view(IntegerArgumentType.getInteger(ctx, "id")))))
+                .then(ClientCommands.literal("post")
+                        .then(ClientCommands.argument("guid", StringArgumentType.word())
+                                .executes(ctx -> showPost(StringArgumentType.getString(ctx, "guid")))))
                 .then(ClientCommands.literal("screenshots").executes(ctx -> view(0))));
         //?} else {
         /*dispatcher.register(ClientCommandManager.literal("craftproxy")
@@ -171,6 +180,9 @@ public final class ScreenshotUploads {
                 .then(ClientCommandManager.literal("view")
                         .then(ClientCommandManager.argument("id", IntegerArgumentType.integer(1))
                                 .executes(ctx -> view(IntegerArgumentType.getInteger(ctx, "id")))))
+                .then(ClientCommandManager.literal("post")
+                        .then(ClientCommandManager.argument("guid", StringArgumentType.word())
+                                .executes(ctx -> showPost(StringArgumentType.getString(ctx, "guid")))))
                 .then(ClientCommandManager.literal("screenshots").executes(ctx -> view(0))));
         *///?}
     }
@@ -185,6 +197,13 @@ public final class ScreenshotUploads {
         }
         // The chat screen closes after running the command; open the manager on the next tick.
         MCTunnelClient.runNextTick(() -> ScreenshotsScreen.open(null, file));
+        return 1;
+    }
+
+    /** {@code /craftproxy post <guid>} from the chat link after an upload: the post in CraftShot in game. */
+    private static int showPost(String guid) {
+        // The chat screen closes after running the command; open CraftShot on the next tick.
+        MCTunnelClient.runNextTick(() -> CraftShotScreen.openPost(guid));
         return 1;
     }
 
@@ -210,7 +229,10 @@ public final class ScreenshotUploads {
         }
         boolean started = upload(entry.file, url -> {
             showResult(url);
-            openPost(url);
+            // Straight into the post (to add a caption) while the player is still in the chat; never
+            // pull them out of the game or another screen when the upload finishes later.
+            Screen current = ClientCompat.currentScreen();
+            if (current == null || current instanceof ChatScreen) openPostInGame(url);
         }, error -> ClientCompat.chat(prefixed(error.copy().withStyle(ChatFormatting.RED))));
         if (started) ClientCompat.chat(prefixed(tr("screenshot.uploading").withStyle(ChatFormatting.GRAY)));
         return started ? 1 : 0;
@@ -336,6 +358,13 @@ public final class ScreenshotUploads {
         ClientCompat.openUri(URI.create(token != null ? url + "?auth=" + token : url));
     }
 
+    /** The post in CraftShot in game; the website only when the in-game CraftShot is not available. */
+    public static void openPostInGame(String url) {
+        String guid = CraftShotLinks.postGuid(url);
+        if (guid != null && CraftShotApi.available()) CraftShotScreen.openPost(guid);
+        else openPost(url);
+    }
+
     /** Uploads the file and returns the URL of the new post. Runs off the render thread. */
     private static String send(File file, String token, String serverIp) throws IOException {
         ChatAttachment prepared = ImageCodec.prepareUpload(Files.readAllBytes(file.toPath()), MAX_UPLOAD_BYTES);
@@ -356,8 +385,14 @@ public final class ScreenshotUploads {
     private static void showResult(String url) {
         MutableComponent copy = tr("screenshot.copy_link").withStyle(style -> ClientCompat.copyOnClick(
                 style.withColor(ChatFormatting.GOLD), url, tr("screenshot.copy_link.hover").withStyle(ChatFormatting.GRAY)));
-        ClientCompat.chat(prefixed(tr("screenshot.uploaded").withStyle(ChatFormatting.GREEN)
-                .append(Component.literal(" ")).append(copy)));
+        MutableComponent message = tr("screenshot.uploaded").withStyle(ChatFormatting.GREEN);
+        String guid = CraftShotLinks.postGuid(url);
+        if (guid != null && CraftShotApi.available()) {
+            message.append(Component.literal(" ")).append(tr("screenshot.show_post").withStyle(style -> ClientCompat.runOnClick(
+                    style.withColor(ChatFormatting.GREEN), "/craftproxy post " + guid,
+                    tr("screenshot.show_post.hover").withStyle(ChatFormatting.YELLOW))));
+        }
+        ClientCompat.chat(prefixed(message.append(Component.literal(" ")).append(copy)));
     }
 
     private static MutableComponent prefixed(Component message) {

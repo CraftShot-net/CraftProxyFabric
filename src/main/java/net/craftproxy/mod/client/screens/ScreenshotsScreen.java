@@ -19,6 +19,8 @@ import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiDialog;
 import net.craftproxy.mod.client.ui.UiRender;
 import net.craftproxy.mod.client.ui.UiScreen;
+import net.craftproxy.mod.client.ui.UiTextField;
+import net.craftproxy.mod.client.craftshot.CraftShotApi;
 import net.craftproxy.mod.client.ui.ZoomView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -77,6 +79,14 @@ public class ScreenshotsScreen extends UiScreen {
     private Mode mode = Mode.GALLERY;
     private int index;
     private boolean busy;
+    /** Screenshots picked for one CraftShot post (a gallery when more than one), in the order picked. */
+    private final List<Path> selected = new ArrayList<>();
+    private UiTextField captionField;
+    private UiButton postButton;
+    private UiButton cancelSelectionButton;
+    private boolean posting;
+    private static final int GALLERY_MAX = 10;
+    private static final int SELECTION_BAR_H = 32;
 
     // --- Gallery ---
     private int wx, wy, ww, wh, headerBottom;
@@ -161,6 +171,15 @@ public class ScreenshotsScreen extends UiScreen {
                 .bounds(refreshButton.x - 6 - folderW, wy + 6, folderW, 18);
         emptyFolderButton = new UiButton(folderLabel, Icon.FOLDER, UiButton.Style.PRIMARY, ScreenshotFiles::openFolder);
 
+        String caption = captionField != null ? captionField.getValue() : "";
+        captionField = new UiTextField(this.font, 500, tr("post.caption_hint"), Icon.PENCIL);
+        captionField.setValue(caption);
+        captionField.setVisible(false);
+        this.addRenderableWidget(captionField.box);
+        postButton = new UiButton(tr("post.button"), Icon.SEND, UiButton.Style.PRIMARY, this::postSelection)
+                .enabledWhen(() -> !posting && !selected.isEmpty());
+        cancelSelectionButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, trs("post.cancel"), this::clearSelection);
+
         backButton = new UiButton(tr("back"), Icon.CHEVRON_LEFT, UiButton.Style.GHOST, this::backToGallery);
         previousButton = UiButton.icon(Icon.CHEVRON_LEFT, UiButton.Style.SECONDARY, trs("previous"), () -> step(-1));
         nextButton = UiButton.icon(Icon.CHEVRON_RIGHT, UiButton.Style.SECONDARY, trs("next"), () -> step(1));
@@ -179,9 +198,9 @@ public class ScreenshotsScreen extends UiScreen {
             String url = currentUrl();
             if (url != null) copyToClipboard(url);
         });
-        openLinkButton = new UiButton(tr("open_link"), Icon.WORLD, UiButton.Style.SECONDARY, () -> {
+        openLinkButton = new UiButton(tr("open_link"), Icon.CAMERA, UiButton.Style.SECONDARY, () -> {
             String url = currentUrl();
-            if (url != null) ScreenshotUploads.openPost(url);
+            if (url != null) ScreenshotUploads.openPostInGame(url);
         });
         deleteButton = new UiButton(tr("delete"), Icon.TRASH, UiButton.Style.DANGER, () -> {
             Shot shot = current();
@@ -329,6 +348,95 @@ public class ScreenshotsScreen extends UiScreen {
         }
     }
 
+    // --- Posting to CraftShot (caption, galleries) ---
+
+    private static boolean canPost() {
+        return !ScreenshotUploads.craftShotModInstalled() && CraftShotApi.available() && ClientSettings.get(Toggle.SCREENSHOT_UPLOAD);
+    }
+
+    private void toggleSelected(Shot shot) {
+        if (posting) return;
+        if (!selected.remove(shot.path())) {
+            if (selected.size() >= GALLERY_MAX) {
+                showNotice(tr("post.full", GALLERY_MAX), Icon.INFO, Theme.WARNING);
+                return;
+            }
+            selected.add(shot.path());
+        }
+    }
+
+    private void clearSelection() {
+        if (posting) return;
+        selected.clear();
+        captionField.setValue("");
+    }
+
+    private void drawSelectionBar(Gfx g, int x, int y, int w, int mx, int my) {
+        int h = SELECTION_BAR_H - 6;
+        UiRender.card(g, x, y, w, h, 4, Theme.SURFACE, Theme.BORDER_STRONG);
+        String count = trs(selected.size() == 1 ? "post.selected_one" : "post.selected", selected.size(), GALLERY_MAX);
+        UiRender.text(g, this.font, count, x + 8, y + (h - 8) / 2, Theme.TEXT);
+        int fieldX = x + 14 + this.font.width(count);
+        Component label = tr(posting ? "post.posting" : "post.button");
+        int bw = UiButton.widthFor(this.font, label, Icon.SEND);
+        postButton.setLabel(label);
+        cancelSelectionButton.bounds(x + w - 22, y + (h - 18) / 2, 18, 18);
+        postButton.bounds(cancelSelectionButton.x - 4 - bw, y + (h - 18) / 2, bw, 18);
+        captionField.setBounds(fieldX, y + (h - 18) / 2, postButton.x - 6 - fieldX, 18);
+        captionField.draw(g, mx, my);
+        drawButton(g, postButton, mx, my);
+        drawButton(g, cancelSelectionButton, mx, my);
+    }
+
+    /** Uploads the picked screenshots that are not on CraftShot yet, then makes them one post with the caption. */
+    private void postSelection() {
+        if (posting || selected.isEmpty()) return;
+        posting = true;
+        List<Path> files = new ArrayList<>(selected);
+        String[] guids = new String[files.size()];
+        int[] remaining = {files.size()};
+        boolean[] failed = {false};
+        showNotice(tr("notice.uploading"), Icon.UPLOAD, Theme.ACCENT);
+        for (int i = 0; i < files.size(); i++) {
+            int index = i;
+            ScreenshotUploads.upload(files.get(i).toFile(), url -> {
+                guids[index] = guidOf(url);
+                if (--remaining[0] == 0) finishPost(guids, failed[0]);
+            }, error -> {
+                failed[0] = true;
+                if (ClientCompat.currentScreen() == this) showNotice(error, Icon.CLOSE, Theme.DANGER);
+                if (--remaining[0] == 0) finishPost(guids, true);
+            });
+        }
+    }
+
+    private static String guidOf(String url) {
+        if (url == null) return null;
+        String path = url.replaceFirst("[?#].*$", "").replaceFirst("/+$", "");
+        return path.substring(path.lastIndexOf('/') + 1);
+    }
+
+    private void finishPost(String[] guids, boolean failed) {
+        if (failed) {
+            posting = false;
+            return;
+        }
+        List<String> list = new ArrayList<>();
+        for (String guid : guids) if (guid != null && !guid.isBlank()) list.add(guid);
+        String caption = captionField.getValue().strip();
+        CraftShotApi.gallery(list, caption).whenComplete((post, error) -> Minecraft.getInstance().execute(() -> {
+            posting = false;
+            if (error != null) {
+                if (ClientCompat.currentScreen() == this) showNotice(tr("post.failed"), Icon.CLOSE, Theme.DANGER);
+                return;
+            }
+            selected.clear();
+            captionField.setValue("");
+            if (ClientCompat.currentScreen() == this) showNotice(tr("post.done"), Icon.CHECK, Theme.SUCCESS);
+            if (post != null && post.url != null) Minecraft.getInstance().keyboardHandler.setClipboard(post.url);
+        }));
+    }
+
     private void confirmDelete(Shot shot) {
         boolean trash = ScreenshotFiles.trashSupported();
         openDialog(new UiDialog(tr("delete.title"),
@@ -369,6 +477,11 @@ public class ScreenshotsScreen extends UiScreen {
                     openEditor(shot);
                 })
                 .add(trs("share"), Icon.SEND, () -> SocialScreen.shareImage(shot.path()));
+        if (canPost()) {
+            boolean picked = selected.contains(shot.path());
+            menu.add(trs(picked ? "post.unselect" : selected.isEmpty() ? "post.select" : "post.select_more"), Icon.CHECK,
+                    picked || selected.size() < GALLERY_MAX, trs("post.full", GALLERY_MAX), () -> toggleSelected(shot));
+        }
         if (!ScreenshotUploads.craftShotModInstalled()) {
             String url = ScreenshotUploads.uploadedUrl(shot.path().toFile());
             // Always listed, so it is clear where uploading lives; an uploaded shot says so instead of uploading twice.
@@ -379,7 +492,8 @@ public class ScreenshotsScreen extends UiScreen {
             });
             if (url != null) {
                 menu.add(trs("copy_link"), Icon.COPY, () -> copyToClipboard(url));
-                menu.add(trs("open_link"), Icon.WORLD, () -> ScreenshotUploads.openPost(url));
+                menu.add(trs("open_link"), Icon.CAMERA, () -> ScreenshotUploads.openPostInGame(url));
+                menu.add(trs("open_browser"), Icon.WORLD, () -> ScreenshotUploads.openPost(url));
             }
         }
         menu.separator().danger(trs("delete"), Icon.TRASH, () -> confirmDelete(shot));
@@ -471,6 +585,7 @@ public class ScreenshotsScreen extends UiScreen {
     protected void drawBackdrop(Gfx g, int mx, int my) {
         poll();
         hits.clear();
+        if (mode != Mode.GALLERY && captionField.box.visible) captionField.setVisible(false);
         if (mode == Mode.EDITOR && editor != null) {
             editor.draw(g, mx, my, this.width, this.height);
         } else if (mode == Mode.VIEWER && current() != null) {
@@ -491,6 +606,12 @@ public class ScreenshotsScreen extends UiScreen {
         int gy = headerBottom + 8;
         int gw = ww - 20;
         int gh = wy + wh - 8 - gy;
+        boolean selecting = !selected.isEmpty();
+        if (captionField.box.visible != selecting) captionField.setVisible(selecting);
+        if (selecting) {
+            gh -= SELECTION_BAR_H;
+            drawSelectionBar(g, gx, gy + gh + 4, gw, mx, my);
+        }
         if (shots.isEmpty()) {
             drawEmpty(g, mx, my, gx, gy, gw, gh);
             return;
@@ -593,9 +714,20 @@ public class ScreenshotsScreen extends UiScreen {
         UiRender.text(g, this.font, UiRender.ellipsize(this.font, ScreenshotFiles.formatDate(shot.modified()), w - 12),
                 x + 6, y + thumbH + 15, Theme.TEXT_MUTED);
 
+        int picked = selected.indexOf(shot.path());
+        if (picked >= 0) {
+            UiRender.roundBorder(g, x, y, w, h, 4, Theme.ACCENT);
+            UiRender.roundBorder(g, x + 1, y + 1, w - 2, h - 2, 3, Theme.ACCENT);
+            UiRender.roundRect(g, tx + 4, ty + 4, 13, 13, 6, Theme.ACCENT);
+            UiRender.textCentered(g, this.font, Integer.toString(picked + 1), tx + 11, ty + 7, Theme.TEXT_ON_ACCENT);
+        } else if (!selected.isEmpty()) {
+            UiRender.roundBorder(g, tx + 4, ty + 4, 13, 13, 6, 0xC0FFFFFF);
+        }
+
         hits.add(x, y, w, h, (cx, cy) -> {
             UiButton.playClick();
-            openViewer(i);
+            if (!selected.isEmpty()) toggleSelected(shot);
+            else openViewer(i);
         }, (cx, cy) -> openContextMenu(i, cx, cy));
         if (hovered && this.font.width(shot.name()) > w - 12) showTooltip(shot.name());
     }
@@ -758,6 +890,11 @@ public class ScreenshotsScreen extends UiScreen {
         if (button == 0) {
             if (scroll.mouseClicked(mx, my)) return true;
             if (closeButton.click(mx, my) || refreshButton.click(mx, my) || folderButton.click(mx, my)) return true;
+            if (!selected.isEmpty()) {
+                if (postButton.click(mx, my) || cancelSelectionButton.click(mx, my)) return true;
+                if (captionField.box.isMouseOver(mx, my)) return false;
+                if (clickField(captionField, mx, my)) return true;
+            }
             if (shots.isEmpty() && emptyFolderButton.click(mx, my)) return true;
         }
         return hits.click(mx, my, button);
@@ -825,6 +962,10 @@ public class ScreenshotsScreen extends UiScreen {
         }
         if (mode == Mode.VIEWER) {
             backToGallery();
+            return true;
+        }
+        if (!selected.isEmpty() && !posting) {
+            clearSelection();
             return true;
         }
         return false;
