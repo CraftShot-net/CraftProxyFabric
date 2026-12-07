@@ -7,11 +7,9 @@ import com.google.gson.JsonParser;
 import net.craftproxy.mod.CraftProxy;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.ClientSettings.Toggle;
-import net.craftproxy.mod.client.gui.UpdateToast;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.metadata.ModOrigin;
-import net.minecraft.client.Minecraft;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -64,12 +62,6 @@ public final class AutoUpdater {
     }
 
     private AutoUpdater() {
-    }
-
-    /** Version that gets installed on exit, or {@code null}. */
-    public static String pendingVersion() {
-        Pending p = pending;
-        return p == null ? null : p.version();
     }
 
     /** Checks for an update once per game start, in the background. */
@@ -149,10 +141,8 @@ public final class AutoUpdater {
         Path downloaded = updateDir.resolve(filename);
         cleanUpdateDir(downloaded);
 
-        boolean fresh = false;
         if (!Files.isRegularFile(downloaded) || !newSha512.equalsIgnoreCase(hash("SHA-512", downloaded))) {
             download(mod, url, downloaded, newSha512);
-            fresh = true;
         }
 
         if (!ClientSettings.get(Toggle.AUTO_UPDATE)) return;
@@ -162,10 +152,6 @@ public final class AutoUpdater {
             Runtime.getRuntime().addShutdownHook(new Thread(AutoUpdater::installOnExit, "CraftProxy-UpdateInstall"));
         }
         System.out.println("[CraftProxy] Update " + versionNumber + " is ready and gets installed when Minecraft closes.");
-        if (fresh) {
-            String shown = versionNumber;
-            Minecraft.getInstance().execute(() -> UpdateToast.show(shown));
-        }
     }
 
     /** The jar this mod was loaded from, or {@code null} when it is not a plain jar in a folder we can write to. */

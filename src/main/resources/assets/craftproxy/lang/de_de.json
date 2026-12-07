@@ -293,8 +293,6 @@
   "screen.craftproxy.settings.category.updates": "Updates",
   "screen.craftproxy.settings.option.auto_update": "Automatische Updates",
   "screen.craftproxy.settings.option.auto_update.description": "Sucht beim Spielstart auf Modrinth nach einer neuen CraftProxy-Version. Sie wird im Hintergrund geladen und installiert, wenn du Minecraft schließt. Gesendet wird nur, welche Version der Mod du hast. Aus: keine Update-Suche, du aktualisierst selbst.",
-  "toast.craftproxy.update.title": "CraftProxy-Update bereit",
-  "toast.craftproxy.update.body": "%s wird beim Schließen installiert",
   "message.craftproxy.tunnel.server_closed": "Tunnel des Servers wurde geschlossen.",
   "message.craftproxy.tunnel.login_failed": "Anmeldung am Tunnel-Server fehlgeschlagen. Bitte starte das Spiel neu und versuche es erneut.",
   "message.craftproxy.tunnel.error": "Tunnel-Fehler: %s",
