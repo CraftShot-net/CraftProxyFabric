@@ -12,6 +12,8 @@ import net.craftproxy.mod.client.chat.ChatServices;
 import net.craftproxy.mod.client.chat.Emojis;
 import net.craftproxy.mod.client.chat.LinkPreviews;
 import net.craftproxy.mod.client.compat.ClientCompat;
+import net.craftproxy.mod.client.craftshot.CraftShotLinks;
+import net.craftproxy.mod.client.craftshot.CraftShotNotifications;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.compat.FileDialogs;
 import net.craftproxy.mod.client.compat.Gfx;
@@ -107,6 +109,19 @@ public class SocialScreen extends UiScreen {
         screen.startShare(image);
     }
 
+    /**
+     * Opens the social screen to send {@code text} (a CraftShot post link) in a chat: the player picks the friend
+     * or group, and the text waits in that chat's composer.
+     */
+    public static void shareText(String text) {
+        SocialScreen screen = getInstance();
+        if (ClientCompat.currentScreen() != screen) {
+            ClientCompat.setScreen(screen);
+        }
+        screen.startShare(null);
+        screen.pendingShareText = text;
+    }
+
     private void startShare(Path image) {
         if (chatField == null) return;
         closeGroupView();
@@ -115,6 +130,7 @@ public class SocialScreen extends UiScreen {
         if (selectedFriendId >= 0) drafts.put(selectedFriendId, chatField.getValue());
         selectedFriendId = -1;
         pendingShare = image;
+        pendingShareText = null;
     }
 
     // --- Layout constants ---
@@ -208,6 +224,8 @@ public class SocialScreen extends UiScreen {
     private double lastMouseX, lastMouseY;
     /** Screenshot waiting for the player to pick the chat it goes to (from the screenshot manager). */
     private Path pendingShare;
+    /** Text (a post link) waiting for the player to pick a chat, see {@link #shareText}. */
+    private String pendingShareText;
 
     /** The chat pane shows the group editor instead of a chat: a new group, or members and name of the selected one. */
     private enum GroupView {CREATE, MANAGE}
@@ -226,6 +244,7 @@ public class SocialScreen extends UiScreen {
     private UiTextField chatField;
     private UiButton closeButton;
     private UiButton settingsButton;
+    private UiButton craftShotButton;
     private UiButton addButton;
     private UiButton sendButton;
     private UiButton imageButton;
@@ -296,6 +315,8 @@ public class SocialScreen extends UiScreen {
 
         closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, () -> ClientCompat.setScreen(null));
         settingsButton = UiButton.icon(Icon.GEAR, UiButton.Style.GHOST, Component.translatable("screen.craftproxy.settings.open").getString(), SettingsScreen::open);
+        craftShotButton = new UiButton(Component.literal("CraftShot"), Icon.CAMERA, UiButton.Style.SECONDARY, CraftShotScreen::open)
+                .tooltip(() -> Component.translatable("screen.craftproxy.craftshot.open").getString());
         addButton = UiButton.icon(Icon.USER_ADD, UiButton.Style.SECONDARY, null, this::addFromSearch)
                 .tooltip(() -> {
                     String name = searchName();
@@ -347,6 +368,8 @@ public class SocialScreen extends UiScreen {
         int sideInner = sideW - 16;
         closeButton.bounds(wx + ww - 24, wy + 6, 18, 18);
         settingsButton.bounds(closeButton.x - 22, wy + 6, 18, 18);
+        int craftShotW = UiButton.widthFor(this.font, Component.literal("CraftShot"), Icon.CAMERA);
+        craftShotButton.bounds(settingsButton.x - 6 - craftShotW, wy + 6, craftShotW, 18);
         searchField.setBounds(sx, headerBottom + 8, sideInner - 44, 18);
         groupButton.bounds(sx + sideInner - 40, headerBottom + 8, 18, 18);
         addButton.bounds(sx + sideInner - 18, headerBottom + 8, 18, 18);
@@ -411,6 +434,7 @@ public class SocialScreen extends UiScreen {
         if (manager != null) manager.setScreenOpen(false);
         if (selectedFriendId >= 0 && chatField != null) drafts.put(selectedFriendId, chatField.getValue());
         pendingShare = null;
+        pendingShareText = null;
         emojiPicker.close();
     }
 
@@ -695,6 +719,14 @@ public class SocialScreen extends UiScreen {
 
     /** The screenshot from {@link #shareImage} goes into the chat the player just picked. */
     private void attachPendingShare(int key) {
+        if (pendingShareText != null) {
+            String text = pendingShareText;
+            pendingShareText = null;
+            String draft = chatField.getValue();
+            // setValue also puts the cursor at the end
+            chatField.setValue(draft.isBlank() ? text : draft.stripTrailing() + " " + text);
+            return;
+        }
         if (pendingShare == null) return;
         Path image = pendingShare;
         pendingShare = null;
@@ -964,6 +996,7 @@ public class SocialScreen extends UiScreen {
 
     private void openPlayerMenu(String name, int x, int y) {
         ContextMenu menu = new ContextMenu().header(name)
+                .add(trs("menu.profile"), Icon.USER, () -> CraftShotScreen.openProfile(name))
                 .add(trs("menu.copy_name"), Icon.COPY, () -> copyToClipboard(name));
         if (chat().supportsReports()) menu.separator();
         addReportPlayer(menu, name);
@@ -1399,7 +1432,8 @@ public class SocialScreen extends UiScreen {
         String reason = inviteBlockReason(friend);
         ContextMenu menu = new ContextMenu()
                 .header(friend.name())
-                .add(trs("menu.message"), Icon.CHAT, () -> selectFriend(friend));
+                .add(trs("menu.message"), Icon.CHAT, () -> selectFriend(friend))
+                .add(trs("menu.profile"), Icon.USER, () -> CraftShotScreen.openProfile(friend.name()));
         String server = joinableServer(friend);
         if (server != null) {
             String block = joinServerBlockReason(server);
@@ -1653,7 +1687,10 @@ public class SocialScreen extends UiScreen {
         String summary = trs(friends.size() == 1 ? "header.summary.one" : "header.summary", online, friends.size());
         int sx = wx + 32 + this.font.width(title) + 8;
         UiRender.roundRect(g, sx, wy + 10, 3, 3, 1, online > 0 ? Theme.ONLINE : Theme.OFFLINE);
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, summary, settingsButton.x - sx - 16), sx + 7, wy + 11, Theme.TEXT_MUTED);
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, summary, craftShotButton.x - sx - 16), sx + 7, wy + 11, Theme.TEXT_MUTED);
+        drawButton(g, craftShotButton, mx, my);
+        int unread = CraftShotNotifications.unread();
+        if (unread > 0) UiRender.countBadge(g, this.font, unread, craftShotButton.x + craftShotButton.w + 2, craftShotButton.y - 3);
         drawButton(g, settingsButton, mx, my);
         drawButton(g, closeButton, mx, my);
         UiRender.divider(g, wx + 1, wx + ww - 1, headerBottom - 1, Theme.BORDER);
@@ -2241,7 +2278,8 @@ public class SocialScreen extends UiScreen {
         }
         int statusMaxW = Math.max(10, inviteButton.x - (px + 40) - 6);
         UiRender.text(g, this.font, UiRender.ellipsize(this.font, statusText, statusMaxW), px + 40, ay + 13, statusColor);
-        hits.add(px + 6, ay - 3, 40 + this.font.width(name), 28, null, (cx, cy) -> openFriendMenu(friend, cx, cy));
+        hits.add(px + 6, ay - 3, 40 + this.font.width(name), 28, (cx, cy) -> CraftShotScreen.openProfile(friend.name()),
+                (cx, cy) -> openFriendMenu(friend, cx, cy));
     }
 
     /** Group avatar, name and members; a click opens the member view. */
@@ -2631,14 +2669,18 @@ public class SocialScreen extends UiScreen {
     private void drawNoChatState(Gfx g, int px, int pw, int mx, int my) {
         int cx = px + pw / 2;
         int cy = headerBottom + (wy + wh - headerBottom) / 2 - 8;
-        if (pendingShare != null) {
+        if (pendingShare != null || pendingShareText != null) {
+            boolean link = pendingShareText != null;
             UiRender.roundRect(g, cx - 20, cy - 44, 40, 40, 8, Theme.ACCENT_DIM);
-            Icon.IMAGE.drawCentered(g, cx, cy - 24, 3, Theme.ACCENT_HOVER);
-            drawCenteredBold(g, trs("share.title"), cx, cy + 6, Theme.TEXT);
+            (link ? Icon.SEND : Icon.IMAGE).drawCentered(g, cx, cy - 24, 3, Theme.ACCENT_HOVER);
+            drawCenteredBold(g, trs(link ? "share.title_post" : "share.title"), cx, cy + 6, Theme.TEXT);
             UiRender.textCentered(g, this.font, trs("share.subtitle"), cx, cy + 19, Theme.TEXT_SECONDARY);
             int cancelW = this.font.width(trs("share.cancel")) + 4 + Icon.CLOSE.width + 3 + 4;
             barButton(g, "share:cancel", trs("share.cancel"), Icon.CLOSE, Theme.TEXT_SECONDARY, cx + cancelW / 2, cy + 33,
-                    mx, my, null, () -> pendingShare = null);
+                    mx, my, null, () -> {
+                        pendingShare = null;
+                        pendingShareText = null;
+                    });
             return;
         }
         UiRender.roundRect(g, cx - 20, cy - 44, 40, 40, 8, Theme.ACCENT_DIM);
@@ -2788,6 +2830,7 @@ public class SocialScreen extends UiScreen {
         String name = message.senderName();
         UiRender.head(g, SkinManager.getSkin(name, message.senderUuid()).get().texture(), left + 1, y, 8, Theme.WINDOW);
         UiRender.text(g, this.font, name, left + 12, y, senderColor(name));
+        hits.add(left, y - 1, 12 + this.font.width(name), 10, (cx, cy) -> CraftShotScreen.openProfile(name), (cx, cy) -> openPlayerMenu(name, cx, cy));
     }
 
     /** A steady color per name, so the members of a group are easy to tell apart. */
@@ -2893,12 +2936,21 @@ public class SocialScreen extends UiScreen {
 
     // --- Links ---
 
+    /** CraftShot post links open the post in game, everything else in the browser after the vanilla confirmation. */
     private void openLink(String url) {
         UiButton.playClick();
+        String post = CraftShotLinks.postGuid(url);
+        if (post != null) {
+            CraftShotScreen.openPost(post);
+            return;
+        }
         ClientCompat.openLink(this, url);
     }
 
     private void addLinkActions(ContextMenu menu, String url, boolean more) {
+        if (CraftShotLinks.postGuid(url) != null) {
+            menu.add(trs("chat.link.open_post"), Icon.IMAGE, () -> openLink(url));
+        }
         menu.add(trs("chat.link.open"), Icon.WORLD, () -> ClientCompat.openLink(this, url))
                 .add(trs("chat.link.copy"), Icon.COPY, () -> copyToClipboard(url));
         if (more) menu.separator();
@@ -3008,8 +3060,9 @@ public class SocialScreen extends UiScreen {
 
     @Override
     protected boolean onEscape() {
-        if (pendingShare != null) {
+        if (pendingShare != null || pendingShareText != null) {
             pendingShare = null;
+            pendingShareText = null;
             return true;
         }
         if (emojiPicker.isOpen()) {
@@ -3091,7 +3144,7 @@ public class SocialScreen extends UiScreen {
             if (listScroll.mouseClicked(mx, my) || chatScroll.mouseClicked(mx, my)
                     || (groupView != null && groupScroll.mouseClicked(mx, my))) return true;
             if (imageButton.visible && imageButton.click(mx, my)) return true;
-            for (UiButton b : new UiButton[]{closeButton, settingsButton, addButton, groupButton, sendButton, emojiButton, inviteButton,
+            for (UiButton b : new UiButton[]{closeButton, settingsButton, craftShotButton, addButton, groupButton, sendButton, emojiButton, inviteButton,
                     moreButton, groupSaveButton, groupCloseButton}) {
                 if (b.click(mx, my)) return true;
             }

@@ -42,6 +42,8 @@ public final class ClientSettings {
         // Notifications
         MESSAGE_TOASTS("message_toasts", true),
         WORLD_INVITE_TOASTS("world_invite_toasts", true),
+        // In-game CraftShot: comments, mentions and new followers (never likes)
+        CRAFTSHOT_TOASTS("craftshot_toasts", true),
         DESKTOP_NOTIFICATIONS("desktop_notifications", true),
         TASKBAR_BADGE("taskbar_badge", true),
         // Cosmetics

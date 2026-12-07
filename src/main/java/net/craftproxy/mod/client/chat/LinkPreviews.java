@@ -95,8 +95,15 @@ public final class LinkPreviews {
             if (!response.isSuccessful()) return null;
             PreviewDto dto = response.as(PreviewDto.class);
             if (dto == null || dto.title() == null || dto.title().isBlank()) return null;
+            String image = blankToNull(dto.image());
+            // CraftShot's own preview images are WebP, which the mod cannot decode: use the JPEG variant
+            String post = net.craftproxy.mod.client.craftshot.CraftShotLinks.postGuid(url);
+            if (post != null) {
+                String jpeg = net.craftproxy.mod.client.craftshot.CraftShotLinks.previewImage(post);
+                if (jpeg != null) image = jpeg;
+            }
             return new Preview(url, blankToNull(dto.domain()), dto.title().strip(),
-                    blankToNull(dto.description()), blankToNull(dto.image()));
+                    blankToNull(dto.description()), image);
         } catch (Exception e) {
             return null;
         }

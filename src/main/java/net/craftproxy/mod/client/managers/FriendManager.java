@@ -485,7 +485,14 @@ public class FriendManager {
     /** Completes with whether CraftShot accepted the update; the CraftProxy call is best effort. */
     private CompletableFuture<Boolean> reportPresence(String state) {
         CompletableFuture<Void> legacy = CompletableFuture.runAsync(() -> proxyApi.post("/api/mod-status/" + state, new Object()));
-        CompletableFuture<Boolean> social = CompletableFuture.supplyAsync(() -> socialApi.post("/api/v2/mod-status/" + state, presenceBody(state)).isSuccessful());
+        CompletableFuture<Boolean> social = CompletableFuture.supplyAsync(() -> {
+            HttpUtils.Response response = socialApi.post("/api/v2/mod-status/" + state, presenceBody(state));
+            // The CraftShot bell (unread count, new notifications) rides on the heartbeat answer
+            if (response.isSuccessful() && !"offline".equals(state)) {
+                net.craftproxy.mod.client.craftshot.CraftShotNotifications.onHeartbeat(response.body());
+            }
+            return response.isSuccessful();
+        });
         return legacy.exceptionally(ex -> null).thenCombine(social, (ignored, success) -> success);
     }
 }

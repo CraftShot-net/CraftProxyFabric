@@ -9,6 +9,7 @@ import net.craftproxy.mod.client.config.Endpoints;
 import net.craftproxy.mod.client.chat.ChatNotifications;
 import net.craftproxy.mod.client.chat.ChatServices;
 import net.craftproxy.mod.client.chat.CraftShotChatService;
+import net.craftproxy.mod.client.craftshot.CraftShotNotifications;
 import net.craftproxy.mod.client.screenshots.ScreenshotUploads;
 import net.craftproxy.mod.client.dto.AuthResponseDto;
 import net.craftproxy.mod.client.gui.ChatToast;
@@ -117,6 +118,8 @@ public class MCTunnelClient implements ClientModInitializer {
     private static final KeyMapping openSettingsKey = registerKey(new KeyMapping("key.craftproxy.open_settings", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
     // Unbound by default: every F key near F2 is taken by vanilla, and a letter would clash with other mods.
     private static final KeyMapping openScreenshotsKey = registerKey(new KeyMapping("key.craftproxy.open_screenshots", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
+    // In-game CraftShot (feed, profiles, notifications); J is free in vanilla
+    private static final KeyMapping openCraftShotKey = registerKey(new KeyMapping("key.craftproxy.open_craftshot", KEYBOARD, InputConstants.KEY_J, CATEGORY));
     // Hotkey pressed inside a menu; run on the next tick so the typed character does not reach the new screen.
     private static Runnable pendingHotkeyAction;
 
@@ -157,10 +160,12 @@ public class MCTunnelClient implements ClientModInitializer {
             // so the toast can open the conversation (works on title, pause and social screens).
             //? if >=1.21.9 {
             ScreenMouseEvents.allowMouseClick(screen).register((s, event) ->
-                    !ChatToast.clickAt(event.x(), event.y(), event.button()));
+                    !ChatToast.clickAt(event.x(), event.y(), event.button())
+                            && !net.craftproxy.mod.client.gui.CraftShotToast.clickAt(event.x(), event.y(), event.button()));
             //?} else {
             /*ScreenMouseEvents.allowMouseClick(screen).register((s, mouseX, mouseY, button) ->
-                    !ChatToast.clickAt(mouseX, mouseY, button));
+                    !ChatToast.clickAt(mouseX, mouseY, button)
+                            && !net.craftproxy.mod.client.gui.CraftShotToast.clickAt(mouseX, mouseY, button));
             *///?}
 
             // Vanilla only fires key mappings without an open screen, so menus get the hotkeys here.
@@ -168,12 +173,14 @@ public class MCTunnelClient implements ClientModInitializer {
             ScreenKeyboardEvents.allowKeyPress(screen).register((s, event) ->
                     !handleMenuHotkey(s, openFriendsKey.matches(event), openWardrobeKey.matches(event))
                             && !handleSettingsHotkey(s, openSettingsKey.matches(event))
-                            && !handleScreenshotsHotkey(s, openScreenshotsKey.matches(event)));
+                            && !handleScreenshotsHotkey(s, openScreenshotsKey.matches(event))
+                            && !handleCraftShotHotkey(s, openCraftShotKey.matches(event)));
             //?} else {
             /*ScreenKeyboardEvents.allowKeyPress(screen).register((s, key, scancode, modifiers) ->
                     !handleMenuHotkey(s, openFriendsKey.matches(key, scancode), openWardrobeKey.matches(key, scancode))
                             && !handleSettingsHotkey(s, openSettingsKey.matches(key, scancode))
-                            && !handleScreenshotsHotkey(s, openScreenshotsKey.matches(key, scancode)));
+                            && !handleScreenshotsHotkey(s, openScreenshotsKey.matches(key, scancode))
+                            && !handleCraftShotHotkey(s, openCraftShotKey.matches(key, scancode)));
             *///?}
         });
 
@@ -206,6 +213,12 @@ public class MCTunnelClient implements ClientModInitializer {
                 }
             }
 
+            while (openCraftShotKey.consumeClick()) {
+                if (ClientCompat.currentScreen() == null && apiToken != null) {
+                    net.craftproxy.mod.client.screens.CraftShotScreen.open();
+                }
+            }
+
             while (openScreenshotsKey.consumeClick()) {
                 if (ClientCompat.currentScreen() == null) {
                     ScreenshotsScreen.open(null, null);
@@ -223,6 +236,8 @@ public class MCTunnelClient implements ClientModInitializer {
                 craftshotToken = null;
                 craftshotUserId = null;
                 ChatServices.reset();
+                net.craftproxy.mod.client.craftshot.CraftShotNotifications.reset();
+                net.craftproxy.mod.client.screens.CraftShotScreen.forget();
 
                 // If the tunnel is currently active, kill it immediately
                 if (tunnelClient.isConnected()) {
@@ -354,6 +369,21 @@ public class MCTunnelClient implements ClientModInitializer {
         return true;
     }
 
+    /** Opens in-game CraftShot from any menu, or closes it when it is already open. */
+    private static boolean handleCraftShotHotkey(Screen screen, boolean craftShot) {
+        if (!craftShot || apiToken == null || isTyping(screen)) return false;
+        pendingHotkeyAction = () -> {
+            Screen current = ClientCompat.currentScreen();
+            if (current instanceof net.craftproxy.mod.client.screens.CraftShotScreen) {
+                ClientCompat.setScreen(null);
+                return;
+            }
+            if (current instanceof AbstractContainerScreen<?>) current.onClose();
+            net.craftproxy.mod.client.screens.CraftShotScreen.open();
+        };
+        return true;
+    }
+
     /** Opens the settings from any menu, or closes them when they are already open. */
     private static boolean handleSettingsHotkey(Screen screen, boolean settings) {
         if (!settings || isTyping(screen)) return false;
@@ -472,7 +502,14 @@ public class MCTunnelClient implements ClientModInitializer {
     }
 
     private static MenuEntry screenshotsEntry(Screen screen) {
-        return new MenuEntry(tr("open_screenshots_button"), null, Icon.CAMERA, button -> ScreenshotsScreen.open(screen, null), false, () -> 0);
+        return new MenuEntry(tr("open_screenshots_button"), null, Icon.IMAGE, button -> ScreenshotsScreen.open(screen, null), false, () -> 0);
+    }
+
+    /** CraftShot first in the column: it is the mod's social feed, with the unread notifications as badge. */
+    private static MenuEntry craftShotEntry() {
+        return new MenuEntry(tr("open_craftshot_button"), null, Icon.CAMERA, button -> {
+            if (apiToken != null) net.craftproxy.mod.client.screens.CraftShotScreen.open();
+        }, true, CraftShotNotifications::unread);
     }
 
     private static MenuEntry discordEntry(Screen screen) {
@@ -486,7 +523,7 @@ public class MCTunnelClient implements ClientModInitializer {
 
     /** Title screen: labeled column right of the main buttons, or icons in the top-right corner. */
     private static void addTitleMenuButtons(Screen screen, int width) {
-        List<MenuEntry> entries = List.of(socialEntry(), wardrobeEntry(), screenshotsEntry(screen), settingsEntry(), discordEntry(screen));
+        List<MenuEntry> entries = List.of(craftShotEntry(), socialEntry(), wardrobeEntry(), screenshotsEntry(screen), settingsEntry(), discordEntry(screen));
         Optional<AbstractWidget> anchor = findButtonByText(screen, Component.translatable("menu.singleplayer").getString());
         int columnW = labeledWidth(entries);
         if (!ClientSettings.get(Toggle.COMPACT_MENU_BUTTONS) && anchor.isPresent()) {
@@ -506,7 +543,7 @@ public class MCTunnelClient implements ClientModInitializer {
 
     /** Pause menu: column right of the vanilla buttons, labeled when it fits. */
     private static void addPauseMenuButtons(Screen screen, int width) {
-        List<MenuEntry> entries = List.of(socialEntry(), wardrobeEntry(), screenshotsEntry(screen), settingsEntry());
+        List<MenuEntry> entries = List.of(craftShotEntry(), socialEntry(), wardrobeEntry(), screenshotsEntry(screen), settingsEntry());
         Optional<AbstractWidget> anchor = findButtonByText(screen, Component.translatable("menu.returnToGame").getString());
         int x = anchor.map(a -> a.getX() + a.getWidth()).orElse(width / 2 + 102) + MOD_BUTTON_MARGIN;
         int y = anchor.map(AbstractWidget::getY).orElse(MOD_BUTTON_COLUMN_TOP);
