@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+
+- Voice calls with friends and groups, right from the chat: no push to talk, your microphone sends when you speak. A call bar in the chat and an overlay in game show who is in the call and who is speaking, with their skin heads. Calls are end to end encrypted.
+- Mute, deafen and hang up from the call bar or with optional hotkeys. Scroll over a member to change their volume, up to 200 %.
+- Voice messages: record up to 60 seconds with the microphone button in the chat and play them in the message.
+- New "Voice" settings: choose your microphone, test it with a recording you hear back, and set how loud you have to speak before the call picks you up. The in-game call overlay can be turned off in Settings > Interface.
+
 ## 1.7.0
 
 - CraftShot in game: press J, or use the new button in the title and pause menus, to open your feed, explore, the posts from the server you are on, notifications, search and your profile without leaving Minecraft.
