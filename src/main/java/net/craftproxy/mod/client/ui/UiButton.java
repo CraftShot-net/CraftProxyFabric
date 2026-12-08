@@ -22,7 +22,7 @@ public class UiButton {
     public boolean visible = true;
     public boolean loading = false;
     private Component label;
-    private final Icon icon;
+    private Icon icon;
     private final Style style;
     private final Runnable onClick;
     private BooleanSupplier enabled = () -> true;
@@ -62,6 +62,10 @@ public class UiButton {
 
     public void setLabel(Component label) {
         this.label = label;
+    }
+
+    public void setIcon(Icon icon) {
+        this.icon = icon;
     }
 
     public boolean isEnabled() {

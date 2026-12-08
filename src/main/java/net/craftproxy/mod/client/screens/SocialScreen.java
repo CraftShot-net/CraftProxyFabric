@@ -170,6 +170,10 @@ public class SocialScreen extends UiScreen {
     private static final int MIN_VOICE_MS = 500;
     /** Bar under the chat header while a call or ring is going on. */
     private static final int CALL_H = 30;
+    /** A call log entry in the chat. */
+    private static final int CALL_LINE_H = 14;
+    private static final int SEARCH_BAR_H = 20;
+    private static final int HIT_CHAT_H = 16;
     /** Files larger than this are not even read (the upload limit is far lower). */
     private static final long MAX_IMAGE_FILE_BYTES = 64L * 1024 * 1024;
     private static final long GROUP_WINDOW_MS = 3 * 60 * 1000L;
@@ -205,6 +209,8 @@ public class SocialScreen extends UiScreen {
     private final Set<String> collapsedSections = new HashSet<>();
     /** Chip above the chat list; remembered across restarts. */
     private ChatFilter chatFilter = ClientSettings.getChoice(FILTER_KEY, ChatFilter.ALL);
+    /** Sidebar shrunk to a narrow rail of chat avatars, so the chat gets the room; remembered across restarts. */
+    private boolean sidebarCollapsed = ClientSettings.getChoice(SIDEBAR_KEY, SidebarMode.EXPANDED) == SidebarMode.COLLAPSED;
     private final Map<Integer, String> drafts = new HashMap<>();
     // Images waiting for the next message, per conversation like the drafts.
     private final Map<Integer, List<ChatAttachment>> pendingImages = new HashMap<>();
@@ -239,6 +245,31 @@ public class SocialScreen extends UiScreen {
     /** Text (a post link) waiting for the player to pick a chat, see {@link #shareText}. */
     private String pendingShareText;
 
+    // --- Search ---
+    /** Search bar under the chat header: the hits of the open chat (newest first) and the one shown. */
+    private boolean chatSearchOpen;
+    private String chatSearchQuery = "";
+    private List<ChatMessage> searchHits = List.of();
+    private int searchIndex = -1;
+    private boolean searchLoading;
+    private int searchGeneration;
+    /** Message the chat scrolls to as soon as it is laid out (a search hit, maybe still loading). */
+    private String jumpTo;
+    /** Hit to show when the running chat search returns (opened from the sidebar results). */
+    private String searchFocus;
+    /** Results of the sidebar search across all chats. */
+    private String globalQuery = "";
+    private List<ChatMessage> globalHits = List.of();
+    private boolean globalLoading;
+    private int globalGeneration;
+    /** Typing waits this long before it searches. */
+    private static final long SEARCH_DELAY_MS = 300;
+    private String typedChatSearch = "", typedGlobalSearch = "";
+    private long chatSearchTypedAt, globalSearchTypedAt;
+    /** Oldest message of the last chat layout and its position: older messages loaded above keep the view in place. */
+    private String anchorId;
+    private int anchorY;
+
     /** The chat pane shows the group editor instead of a chat: a new group, or members and name of the selected one. */
     private enum GroupView {CREATE, MANAGE}
 
@@ -254,6 +285,7 @@ public class SocialScreen extends UiScreen {
     // --- Widgets ---
     private UiTextField searchField;
     private UiTextField chatField;
+    private UiButton sidebarButton;
     private UiButton closeButton;
     private UiButton settingsButton;
     private UiButton craftShotButton;
@@ -272,6 +304,11 @@ public class SocialScreen extends UiScreen {
     private UiButton inviteButton;
     private UiButton moreButton;
     private UiTextField groupNameField;
+    private UiTextField chatSearchField;
+    private UiButton searchButton;
+    private UiButton searchOlderButton;
+    private UiButton searchNewerButton;
+    private UiButton searchCloseButton;
     private UiButton groupButton;
     private UiButton groupSaveButton;
     private UiButton groupCloseButton;
@@ -313,7 +350,7 @@ public class SocialScreen extends UiScreen {
         this.wh = Math.min(330, this.height - 16);
         this.wx = (this.width - ww) / 2;
         this.wy = (this.height - wh) / 2;
-        this.sideW = Math.max(130, Math.min(180, ww * 36 / 100));
+        this.sideW = sidebarWidth();
         this.headerBottom = wy + Theme.HEADER_HEIGHT;
 
         registerListeners();
@@ -321,6 +358,7 @@ public class SocialScreen extends UiScreen {
         String search = searchField != null ? searchField.getValue() : "";
         String message = chatField != null ? chatField.getValue() : "";
         String groupName = groupNameField != null ? groupNameField.getValue() : "";
+        String chatSearch = chatSearchField != null ? chatSearchField.getValue() : "";
 
         searchField = new UiTextField(this.font, 32, tr("search.hint"), Icon.SEARCH);
         chatField = new UiTextField(this.font, chat().maxLength(), tr("chat.hint_generic"), null);
@@ -332,7 +370,20 @@ public class SocialScreen extends UiScreen {
         this.addRenderableWidget(searchField.box);
         this.addRenderableWidget(chatField.box);
         this.addRenderableWidget(groupNameField.box);
+        chatSearchField = new UiTextField(this.font, 100, tr("search.chat_hint"), Icon.SEARCH);
+        chatSearchField.setValue(chatSearch);
+        chatSearchField.setVisible(chatSearchOpen);
+        this.addRenderableWidget(chatSearchField.box);
+        searchButton = UiButton.icon(Icon.SEARCH, UiButton.Style.GHOST, null, this::toggleChatSearch)
+                .tooltip(() -> trs("search.chat"));
+        searchOlderButton = UiButton.icon(Icon.CHEVRON_UP, UiButton.Style.GHOST, null, () -> stepSearch(1))
+                .enabledWhen(() -> searchIndex + 1 < searchHits.size()).tooltip(() -> trs("search.older"));
+        searchNewerButton = UiButton.icon(Icon.CHEVRON_DOWN, UiButton.Style.GHOST, null, () -> stepSearch(-1))
+                .enabledWhen(() -> searchIndex > 0).tooltip(() -> trs("search.newer"));
+        searchCloseButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, trs("search.close"), this::closeChatSearch);
 
+        sidebarButton = UiButton.icon(sidebarCollapsed ? Icon.CHEVRON_RIGHT : Icon.CHEVRON_LEFT, UiButton.Style.GHOST, null,
+                this::toggleSidebar).tooltip(() -> trs(sidebarCollapsed ? "sidebar.expand" : "sidebar.collapse"));
         closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, () -> ClientCompat.setScreen(null));
         settingsButton = UiButton.icon(Icon.GEAR, UiButton.Style.GHOST, Component.translatable("screen.craftproxy.settings.open").getString(), SettingsScreen::open);
         craftShotButton = new UiButton(Component.literal("CraftShot"), Icon.CAMERA, UiButton.Style.SECONDARY, CraftShotScreen::open)
@@ -390,9 +441,37 @@ public class SocialScreen extends UiScreen {
         refreshData();
     }
 
+    /** Width of the sidebar: the rail while collapsed, otherwise about a third of the window. */
+    private int sidebarWidth() {
+        return sidebarCollapsed ? RAIL_W : Math.max(130, Math.min(180, ww * 36 / 100));
+    }
+
+    /** Collapses the sidebar to the avatar rail or expands it again; the chat pane takes the freed room. */
+    private void toggleSidebar() {
+        setSidebarCollapsed(!sidebarCollapsed);
+    }
+
+    private void setSidebarCollapsed(boolean collapsed) {
+        if (sidebarCollapsed == collapsed) return;
+        sidebarCollapsed = collapsed;
+        ClientSettings.setChoice(SIDEBAR_KEY, collapsed ? SidebarMode.COLLAPSED : SidebarMode.EXPANDED);
+        sideW = sidebarWidth();
+        sidebarButton.setIcon(collapsed ? Icon.CHEVRON_RIGHT : Icon.CHEVRON_LEFT);
+        if (collapsed) addHintMode = false;
+        listScroll.scrollToTop();
+        layoutWidgets();
+        // Wrapped lines, bubbles and the scroll position follow the new chat width.
+        scrollChatToBottom = chatScroll.isAtBottom();
+        lastMessageCount = -1;
+    }
+
     private void layoutWidgets() {
         int sx = wx + 8;
         int sideInner = sideW - 16;
+        sidebarButton.bounds(wx + 6, wy + 6, 18, 18);
+        searchField.setVisible(!sidebarCollapsed);
+        addButton.visible = !sidebarCollapsed;
+        groupButton.visible = !sidebarCollapsed;
         closeButton.bounds(wx + ww - 24, wy + 6, 18, 18);
         settingsButton.bounds(closeButton.x - 22, wy + 6, 18, 18);
         int craftShotW = UiButton.widthFor(this.font, Component.literal("CraftShot"), Icon.CAMERA);
@@ -736,6 +815,7 @@ public class SocialScreen extends UiScreen {
         stopEditing();
         clearTextSelection();
         cancelRecording();
+        closeChatSearch();
         if (selectedFriendId >= 0) drafts.put(selectedFriendId, chatField.getValue());
         selectedFriendId = key;
         chatField.setVisible(true);
@@ -788,6 +868,7 @@ public class SocialScreen extends UiScreen {
         closeGroupView();
         stopEditing();
         clearTextSelection();
+        closeChatSearch();
         selectedFriendId = friendId;
         chatField.setVisible(true);
         chatField.setValue(drafts.getOrDefault(friendId, ""));
@@ -846,12 +927,165 @@ public class SocialScreen extends UiScreen {
         }));
     }
 
+    // --- Search ---
+
+    private void toggleChatSearch() {
+        if (chatSearchOpen) closeChatSearch();
+        else openChatSearch();
+    }
+
+    /** Opens the search bar of the open chat (Ctrl+F); text still in the field is searched again. */
+    private void openChatSearch() {
+        if (!hasChat() || !chat().supportsSearch()) return;
+        chatSearchOpen = true;
+        chatSearchField.setVisible(true);
+        this.setFocused(chatSearchField.box);
+        String text = chatSearchField.getValue().strip();
+        typedChatSearch = text;
+        runChatSearch(text);
+    }
+
+    private void closeChatSearch() {
+        if (!chatSearchOpen) return;
+        boolean hadFocus = chatSearchField.isFocused();
+        chatSearchOpen = false;
+        chatSearchField.setVisible(false);
+        chatSearchQuery = "";
+        searchHits = List.of();
+        searchIndex = -1;
+        searchLoading = false;
+        searchGeneration++;
+        jumpTo = null;
+        searchFocus = null;
+        if (hadFocus && ClientCompat.isVisible(chatField.box)) this.setFocused(chatField.box);
+    }
+
+    /** Searches typed text once the player paused typing (called every frame). */
+    private void updateSearches() {
+        long now = System.currentTimeMillis();
+        if (chatSearchOpen) {
+            String text = chatSearchField.getValue().strip();
+            if (!text.equals(typedChatSearch)) {
+                typedChatSearch = text;
+                chatSearchTypedAt = now;
+            }
+            if (!text.equals(chatSearchQuery) && now - chatSearchTypedAt >= SEARCH_DELAY_MS) runChatSearch(text);
+        }
+        String global = sidebarCollapsed || !chat().supportsSearch() ? "" : searchName();
+        if (!global.equals(typedGlobalSearch)) {
+            typedGlobalSearch = global;
+            globalSearchTypedAt = now;
+        }
+        if (!global.equals(globalQuery) && now - globalSearchTypedAt >= SEARCH_DELAY_MS) runGlobalSearch(global);
+    }
+
+    private void runChatSearch(String query) {
+        chatSearchQuery = query;
+        int generation = ++searchGeneration;
+        searchHits = List.of();
+        searchIndex = -1;
+        jumpTo = null;
+        if (query.length() < 2 || !hasChat()) {
+            searchLoading = false;
+            return;
+        }
+        searchLoading = true;
+        chat().search(query, selectedFriendId).whenComplete((hits, error) -> this.minecraft.execute(() -> {
+            if (generation != searchGeneration) return;
+            searchLoading = false;
+            String focus = searchFocus;
+            searchFocus = null;
+            if (error != null) {
+                showNotice(tr("search.failed"), Icon.CLOSE, Theme.DANGER);
+                return;
+            }
+            searchHits = hits;
+            if (hits.isEmpty()) return;
+            int start = 0;
+            for (int i = 0; focus != null && i < hits.size(); i++) {
+                if (hits.get(i).id().equals(focus)) start = i;
+            }
+            showSearchHit(start);
+        }));
+    }
+
+    /** Scrolls the chat to hit {@code index}; older pages are loaded first when it is further back. */
+    private void showSearchHit(int index) {
+        if (index < 0 || index >= searchHits.size()) return;
+        searchIndex = index;
+        ChatMessage hit = searchHits.get(index);
+        jumpTo = hit.id();
+        chat().loadUntil(selectedFriendId, hit.id()).thenAccept(found -> this.minecraft.execute(() -> {
+            if (!found && hit.id().equals(jumpTo)) {
+                jumpTo = null;
+                showNotice(tr("search.too_old"), Icon.INFO, Theme.WARNING);
+            }
+        }));
+    }
+
+    /** {@code +1} goes to the next older hit, {@code -1} to the next newer one. */
+    private void stepSearch(int direction) {
+        if (searchHits.isEmpty()) return;
+        int next = Math.max(0, Math.min(searchHits.size() - 1, searchIndex + direction));
+        if (next != searchIndex) showSearchHit(next);
+    }
+
+    private boolean isSearchHit(ChatMessage message) {
+        return chatSearchOpen && chatSearchQuery.length() >= 2 && !message.isCall() && !message.deleted()
+                && message.text().toLowerCase(Locale.ROOT).contains(chatSearchQuery.toLowerCase(Locale.ROOT));
+    }
+
+    /** Id of the hit the search bar is on, or {@code null}. */
+    private String currentSearchHit() {
+        return chatSearchOpen && searchIndex >= 0 && searchIndex < searchHits.size() ? searchHits.get(searchIndex).id() : null;
+    }
+
+    private void runGlobalSearch(String query) {
+        globalQuery = query;
+        int generation = ++globalGeneration;
+        globalHits = List.of();
+        if (query.length() < 2) {
+            globalLoading = false;
+            return;
+        }
+        globalLoading = true;
+        chat().search(query, -1).whenComplete((hits, error) -> this.minecraft.execute(() -> {
+            if (generation != globalGeneration) return;
+            globalLoading = false;
+            globalHits = error == null ? hits : List.of();
+        }));
+    }
+
+    /** A result of the sidebar search: opens its chat with the search bar on that message. */
+    private void openSearchHit(ChatMessage hit) {
+        String query = globalQuery;
+        openConversation(hit.friendId());
+        if (selectedFriendId != hit.friendId()) return;
+        chatSearchOpen = true;
+        chatSearchField.setVisible(true);
+        chatSearchField.setValue(query);
+        typedChatSearch = query;
+        searchFocus = hit.id();
+        runChatSearch(query);
+    }
+
+    /** Name of chat {@code key} for search results: the friend, the group, or what the chat service knows. */
+    private String chatNameFor(int key) {
+        ChatGroup group = chat().group(key);
+        if (group != null) return group.name();
+        UserDto friend = friendById(key);
+        if (friend != null) return friend.name();
+        String name = chat().displayName(key);
+        return name != null ? name : "?";
+    }
+
     // --- Calls ---
 
     private int headerButtonsLeft() {
         int x = moreButton.x;
         if (inviteButton.visible) x = inviteButton.x;
         if (callButton != null && callButton.visible) x = callButton.x;
+        if (searchButton != null && searchButton.visible) x = searchButton.x;
         return x;
     }
 
@@ -1113,7 +1347,7 @@ public class SocialScreen extends UiScreen {
 
     private boolean canEdit(ChatMessage message) {
         return message != null && chat().supportsEditing() && message.outgoing() && !message.deleted()
-                && message.state() == ChatMessage.State.SENT;
+                && !message.isCall() && message.state() == ChatMessage.State.SENT;
     }
 
     private static ChatMessage findMessage(List<ChatMessage> history, String id) {
@@ -1204,7 +1438,7 @@ public class SocialScreen extends UiScreen {
 
     private boolean canReact(ChatMessage message) {
         return message != null && chat().supportsReactions() && !message.deleted()
-                && message.state() == ChatMessage.State.SENT;
+                && !message.isCall() && message.state() == ChatMessage.State.SENT;
     }
 
     private int reactionRowH(ChatMessage message) {
@@ -1970,6 +2204,7 @@ public class SocialScreen extends UiScreen {
     protected void drawBackdrop(Gfx g, int mx, int my) {
         hits.clear();
         for (UserDto friend : friends) refreshOnlineStatus(friend.name(), false);
+        updateSearches();
 
         drawWindow(g, wx, wy, ww, wh);
         drawHeader(g, mx, my);
@@ -1978,13 +2213,14 @@ public class SocialScreen extends UiScreen {
     }
 
     private void drawHeader(Gfx g, int mx, int my) {
-        g.blit(FRIENDS_ICON, wx + 10, wy + 7, 0.0F, 0.0F, 16, 16, 16, 16, 16, 16);
+        drawButton(g, sidebarButton, mx, my);
+        g.blit(FRIENDS_ICON, wx + 28, wy + 7, 0.0F, 0.0F, 16, 16, 16, 16, 16, 16);
         Component title = tr("title").withStyle(s -> s.withBold(true));
-        UiRender.text(g, this.font, title, wx + 32, wy + 11, Theme.TEXT);
+        UiRender.text(g, this.font, title, wx + 50, wy + 11, Theme.TEXT);
         int online = 0;
         for (UserDto friend : friends) if (isOnline(friend.name())) online++;
         String summary = trs(friends.size() == 1 ? "header.summary.one" : "header.summary", online, friends.size());
-        int sx = wx + 32 + this.font.width(title) + 8;
+        int sx = wx + 50 + this.font.width(title) + 8;
         UiRender.roundRect(g, sx, wy + 10, 3, 3, 1, online > 0 ? Theme.ONLINE : Theme.OFFLINE);
         UiRender.text(g, this.font, UiRender.ellipsize(this.font, summary, craftShotButton.x - sx - 16), sx + 7, wy + 11, Theme.TEXT_MUTED);
         drawButton(g, craftShotButton, mx, my);
@@ -2010,10 +2246,23 @@ public class SocialScreen extends UiScreen {
 
     private static final String FILTER_KEY = "social_filter";
 
-    private enum RowKind {SECTION, INVITE, REQUEST, FRIEND, HERE, GROUP, EMPTY, ADD}
+    private enum SidebarMode {EXPANDED, COLLAPSED}
 
+    private static final String SIDEBAR_KEY = "social_sidebar";
+    /** Width of the collapsed sidebar: one column of chat avatars. */
+    private static final int RAIL_W = 34;
+    private static final int RAIL_ITEM_H = 26;
+
+    private enum RowKind {SECTION, INVITE, REQUEST, FRIEND, HERE, GROUP, EMPTY, ADD, HIT_CHAT, HIT}
+
+    /** {@code message} is the search result of {@link RowKind#HIT} rows. */
     private record Row(RowKind kind, String key, String label, int count, int accent, UserDto user, WorldInviteDto invite,
-                       ChatGroup group) {
+                       ChatGroup group, ChatMessage message) {
+        Row(RowKind kind, String key, String label, int count, int accent, UserDto user, WorldInviteDto invite,
+            ChatGroup group) {
+            this(kind, key, label, count, accent, user, invite, group, null);
+        }
+
         Row(RowKind kind, String key, String label, int count, int accent, UserDto user, WorldInviteDto invite) {
             this(kind, key, label, count, accent, user, invite, null);
         }
@@ -2025,6 +2274,8 @@ public class SocialScreen extends UiScreen {
                 case REQUEST, FRIEND, HERE, GROUP -> FRIEND_H;
                 case EMPTY -> EMPTY_H;
                 case ADD -> ADD_H;
+                case HIT_CHAT -> HIT_CHAT_H;
+                case HIT -> FRIEND_H;
             };
         }
     }
@@ -2072,29 +2323,7 @@ public class SocialScreen extends UiScreen {
             for (UserDto user : here) rows.add(new Row(RowKind.HERE, null, null, 0, 0, user, null));
         });
 
-        // Friends and groups in one list like a messenger: newest conversation on top; without
-        // messages online friends first, then by name. The search finds a group by a member's name too.
-        // The chips narrow it to online friends (AFK at the bottom) or to group chats.
-        ChatService chat = chat();
-        List<Row> chats = new ArrayList<>();
-        if (chatFilter != ChatFilter.ONLINE) {
-            for (ChatGroup group : chat.groups()) {
-                boolean found = matches(group.name(), q);
-                for (ChatGroup.Member member : group.members()) found |= matches(member.name(), q);
-                if (found) chats.add(new Row(RowKind.GROUP, null, null, 0, 0, null, null, group));
-            }
-        }
-        if (chatFilter != ChatFilter.GROUPS) {
-            for (UserDto friend : friends) {
-                if (chatFilter == ChatFilter.ONLINE && !isOnline(friend.name())) continue;
-                if (matches(friend.name(), q)) chats.add(new Row(RowKind.FRIEND, null, null, 0, 0, friend, null));
-            }
-        }
-        Comparator<Row> order = Comparator.comparingLong((Row row) -> chat.lastActivity(chatKey(row))).reversed()
-                .thenComparing(row -> row.kind() == RowKind.FRIEND && !isOnline(row.user().name()))
-                .thenComparing(row -> chatName(row).toLowerCase(Locale.ROOT));
-        if (chatFilter == ChatFilter.ONLINE) order = Comparator.comparing((Row row) -> isAfk(row.user().name())).thenComparing(order);
-        chats.sort(order);
+        List<Row> chats = chatRows(q);
         String chatsLabel = switch (chatFilter) {
             case ALL -> trs("section.chats");
             case ONLINE -> trs("section.online");
@@ -2121,7 +2350,59 @@ public class SocialScreen extends UiScreen {
                 rows.add(new Row(RowKind.ADD, "add", searchName(), 0, 0, null, null));
             }
         }
+        addMessageHits(rows);
         return rows;
+    }
+
+    /** Messages found by the search field, grouped by chat (the chat with the newest hit first). */
+    private void addMessageHits(List<Row> rows) {
+        String typed = searchName();
+        if (typed.length() < 2 || !typed.equals(globalQuery)) return;
+        if (globalLoading) {
+            rows.add(new Row(RowKind.EMPTY, "searching", trs("search.searching"), 0, 0, null, null));
+            return;
+        }
+        if (globalHits.isEmpty()) return;
+        Map<Integer, List<ChatMessage>> byChat = new java.util.LinkedHashMap<>();
+        for (ChatMessage hit : globalHits) byChat.computeIfAbsent(hit.friendId(), k -> new ArrayList<>()).add(hit);
+        section(rows, "messages", trs("section.messages"), globalHits.size(), 0, () -> {
+            for (Map.Entry<Integer, List<ChatMessage>> chatHits : byChat.entrySet()) {
+                rows.add(new Row(RowKind.HIT_CHAT, "hit-chat:" + chatHits.getKey(), chatNameFor(chatHits.getKey()),
+                        chatHits.getValue().size(), 0, null, null));
+                for (ChatMessage hit : chatHits.getValue()) {
+                    rows.add(new Row(RowKind.HIT, null, null, 0, 0, null, null, null, hit));
+                }
+            }
+        });
+    }
+
+    /**
+     * Friends and groups in one list like a messenger: newest conversation on top; without
+     * messages online friends first, then by name. The search finds a group by a member's name too.
+     * The chips narrow it to online friends (AFK at the bottom) or to group chats.
+     */
+    private List<Row> chatRows(String q) {
+        ChatService chat = chat();
+        List<Row> chats = new ArrayList<>();
+        if (chatFilter != ChatFilter.ONLINE) {
+            for (ChatGroup group : chat.groups()) {
+                boolean found = matches(group.name(), q);
+                for (ChatGroup.Member member : group.members()) found |= matches(member.name(), q);
+                if (found) chats.add(new Row(RowKind.GROUP, null, null, 0, 0, null, null, group));
+            }
+        }
+        if (chatFilter != ChatFilter.GROUPS) {
+            for (UserDto friend : friends) {
+                if (chatFilter == ChatFilter.ONLINE && !isOnline(friend.name())) continue;
+                if (matches(friend.name(), q)) chats.add(new Row(RowKind.FRIEND, null, null, 0, 0, friend, null));
+            }
+        }
+        Comparator<Row> order = Comparator.comparingLong((Row row) -> chat.lastActivity(chatKey(row))).reversed()
+                .thenComparing(row -> row.kind() == RowKind.FRIEND && !isOnline(row.user().name()))
+                .thenComparing(row -> chatName(row).toLowerCase(Locale.ROOT));
+        if (chatFilter == ChatFilter.ONLINE) order = Comparator.comparing((Row row) -> isAfk(row.user().name())).thenComparing(order);
+        chats.sort(order);
+        return chats;
     }
 
     private static int chatKey(Row row) {
@@ -2146,6 +2427,10 @@ public class SocialScreen extends UiScreen {
         UiRender.fill(g, wx + 1, top, wx + sideW, top + 6, Theme.SIDEBAR);
         UiRender.fill(g, wx + sideW - 6, top, wx + sideW, bottom, Theme.SIDEBAR);
         UiRender.fill(g, wx + sideW, top, wx + sideW + 1, bottom, Theme.BORDER);
+        if (sidebarCollapsed) {
+            drawRail(g, top, bottom, mx, my);
+            return;
+        }
 
         searchField.draw(g, mx, my);
         // Leaving the field ends "add mode".
@@ -2183,12 +2468,95 @@ public class SocialScreen extends UiScreen {
                     case GROUP -> drawGroupRow(g, row.group(), rx, ry, rw, hovered);
                     case EMPTY -> drawEmptyRow(g, row.label(), rx, ry, rw);
                     case ADD -> drawAddRow(g, row.label(), rx, ry, rw, inList, mx, my);
+                    case HIT_CHAT -> drawHitChatRow(g, row, rx, ry, rw);
+                    case HIT -> drawHitRow(g, row.message(), rx, ry, rw, hovered);
                 }
             }
             ry += h;
         }
         hits.clearClip();
         listScroll.end(g, mx, my);
+    }
+
+    /**
+     * The collapsed sidebar: a search button and a badge for requests and invites (both expand the
+     * sidebar), then one avatar per chat in the usual order, with unread counts; the name is the tooltip.
+     */
+    private void drawRail(Gfx g, int top, int bottom, int mx, int my) {
+        int cx = wx + sideW / 2;
+        int y = top + 6;
+        boolean loggedIn = friendManager() != null && MCTunnelClient.craftshotToken != null;
+        railButton(g, "rail:search", cx, y, Icon.SEARCH, 0, trs("sidebar.search"), mx, my, () -> {
+            setSidebarCollapsed(false);
+            this.setFocused(searchField.box);
+        });
+        y += RAIL_ITEM_H - 4;
+        int waiting = loggedIn ? requests.size() + worldInvites.size() : 0;
+        if (waiting > 0) {
+            railButton(g, "rail:requests", cx, y, worldInvites.isEmpty() ? Icon.USER_ADD : Icon.WORLD, waiting,
+                    trs("sidebar.waiting", waiting), mx, my, () -> setSidebarCollapsed(false));
+            y += RAIL_ITEM_H - 4;
+        }
+        UiRender.divider(g, wx + 7, wx + sideW - 6, y + 1, Theme.DIVIDER);
+        int listTop = y + 4;
+        listScroll.setBounds(wx + 1, listTop, sideW - 1, bottom - 4 - listTop);
+        List<Row> chats = loggedIn ? chatRows("") : List.of();
+        listScroll.setContentHeight(chats.size() * RAIL_ITEM_H + 2);
+        listScroll.update();
+
+        listScroll.begin(g);
+        hits.clip(listScroll.x, listScroll.y, listScroll.w, listScroll.h);
+        boolean inList = listScroll.contains(mx, my);
+        int ry = listScroll.y - listScroll.offset();
+        for (Row row : chats) {
+            if (ry + RAIL_ITEM_H >= listScroll.y && ry <= listScroll.y + listScroll.h) {
+                drawRailChat(g, row, wx + 3, ry, sideW - 6, inList && UiRender.inside(mx, my, wx + 3, ry, sideW - 6, RAIL_ITEM_H));
+            }
+            ry += RAIL_ITEM_H;
+        }
+        hits.clearClip();
+        listScroll.end(g, mx, my);
+    }
+
+    private void drawRailChat(Gfx g, Row row, int x, int y, int w, boolean hovered) {
+        int key = chatKey(row);
+        boolean selected = key == selectedFriendId;
+        float t = hover.update("rail:" + key, hovered);
+        int bg = selected ? Theme.SURFACE_ACTIVE : Theme.mix(Theme.SIDEBAR, Theme.SURFACE_HOVER, t);
+        if (selected || t > 0.01F) UiRender.roundRect(g, x, y + 1, w, RAIL_ITEM_H - 2, 4, bg);
+        if (selected) UiRender.roundRect(g, x, y + 7, 2, RAIL_ITEM_H - 14, 1, Theme.ACCENT);
+        int hx = x + (w - 18) / 2;
+        if (row.group() != null) {
+            drawGroupAvatar(g, row.group(), hx, y + 4, 18, bg);
+        } else {
+            UserDto friend = row.user();
+            UiRender.head(g, SkinManager.getSkin(friend.name(), friend.minecraft_uuid()).get().texture(), hx, y + 4, 18, bg);
+            UiRender.statusDot(g, hx + 17, y + 21, 5, statusColor(friend.name()), bg);
+        }
+        UiRender.countBadge(g, this.font, chat().unreadCount(key), hx + 22, y + 1);
+        if (hovered) showTooltip(chatName(row));
+        if (row.group() != null) {
+            ChatGroup group = row.group();
+            hits.add(x, y, w, RAIL_ITEM_H, (cx, cy) -> selectChat(group.key(), group.name()), (cx, cy) -> openGroupMenu(group, cx, cy));
+        } else {
+            UserDto friend = row.user();
+            hits.add(x, y, w, RAIL_ITEM_H, (cx, cy) -> selectFriend(friend), (cx, cy) -> openFriendMenu(friend, cx, cy));
+        }
+    }
+
+    private void railButton(Gfx g, String key, int cx, int y, Icon icon, int count, String tooltip, int mx, int my, Runnable action) {
+        int size = 20;
+        int x = cx - size / 2;
+        boolean hovered = UiRender.inside(mx, my, x, y, size, size);
+        float t = hover.update(key, hovered);
+        UiRender.roundRect(g, x, y, size, size, 4, Theme.mix(Theme.SURFACE, Theme.SURFACE_HOVER, t));
+        icon.drawCentered(g, cx, y + size / 2, 1, Theme.mix(Theme.TEXT_SECONDARY, Theme.TEXT, t));
+        if (count > 0) UiRender.countBadge(g, this.font, count, x + size + 3, y - 3);
+        if (hovered) showTooltip(tooltip);
+        hits.add(x, y, size, size, () -> {
+            UiButton.playClick();
+            action.run();
+        });
     }
 
     /** The "All · Online N · Groups N" chips, sharing the row's width like a segmented control. */
@@ -2495,6 +2863,54 @@ public class SocialScreen extends UiScreen {
         });
     }
 
+    /** Name of a chat above its search results. */
+    private void drawHitChatRow(Gfx g, Row row, int x, int y, int w) {
+        int key = Integer.parseInt(row.key().substring("hit-chat:".length()));
+        ChatGroup group = chat().group(key);
+        if (group != null) {
+            drawGroupAvatar(g, group, x + 4, y + 4, 10, Theme.SIDEBAR);
+        } else {
+            UserDto friend = friendById(key);
+            String name = row.label();
+            UiRender.head(g, SkinManager.getSkin(name, friend != null ? friend.minecraft_uuid() : null).get().texture(), x + 4, y + 4, 10, Theme.SIDEBAR);
+        }
+        String count = Integer.toString(row.count());
+        int nameW = w - 20 - this.font.width(count) - 6;
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, row.label(), nameW), x + 18, y + 5, Theme.TEXT_SECONDARY);
+        UiRender.textRight(g, this.font, count, x + w - 4, y + 5, Theme.withAlpha(Theme.TEXT_MUTED, 0xB0));
+    }
+
+    /** One found message: who wrote it and when, and the text around the match. */
+    private void drawHitRow(Gfx g, ChatMessage hit, int x, int y, int w, boolean hovered) {
+        float t = hover.update("hit:" + hit.id(), hovered);
+        int bg = Theme.mix(Theme.SIDEBAR, Theme.SURFACE_HOVER, t);
+        if (t > 0.01F) UiRender.roundRect(g, x, y + 1, w, FRIEND_H - 2, 4, bg);
+        String when = hitTime(hit.timestamp());
+        int whenW = this.font.width(when);
+        String who = hit.outgoing() ? trs("search.you") : hit.senderName() != null ? hit.senderName() : "?";
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, who, w - 12 - whenW - 6), x + 8, y + 4, Theme.TEXT);
+        UiRender.textRight(g, this.font, when, x + w - 4, y + 4, Theme.TEXT_MUTED);
+        UiRender.text(g, this.font, UiRender.ellipsize(this.font, snippet(hit.text(), globalQuery), w - 12), x + 8, y + 14, Theme.TEXT_SECONDARY);
+        hits.add(x, y, w, FRIEND_H, (cx, cy) -> openSearchHit(hit), null);
+    }
+
+    /** "14:02" today, otherwise the date. */
+    private static String hitTime(long millis) {
+        LocalDate day = dateOf(millis);
+        if (day.equals(LocalDate.now())) {
+            return Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(TIME_FORMAT);
+        }
+        return day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT));
+    }
+
+    /** The text from a little before the first match on, so the match is visible in a narrow row. */
+    private static String snippet(String text, String query) {
+        String flat = text.replace('\n', ' ');
+        int at = flat.toLowerCase(Locale.ROOT).indexOf(query.toLowerCase(Locale.ROOT));
+        if (at <= 12 || flat.length() != flat.toLowerCase(Locale.ROOT).length()) return flat;
+        return "…" + flat.substring(at - 10);
+    }
+
     private void drawEmptyRow(Gfx g, String text, int x, int y, int w) {
         List<FormattedCharSequence> lines = this.font.split(Component.literal(text), w - 16);
         int ty = y + 8;
@@ -2530,6 +2946,12 @@ public class SocialScreen extends UiScreen {
         moreButton.visible = hasFriend;
         callButton.visible = hasFriend && chat().supportsCalls() && !Calls.inCall(selectedFriendId);
         callButton.bounds((inviteButton.visible ? inviteButton.x : moreButton.x) - 4 - 18, headerBottom + 9, 18, 18);
+        searchButton.visible = hasFriend && chat().supportsSearch();
+        searchButton.bounds((callButton.visible ? callButton.x : inviteButton.visible ? inviteButton.x : moreButton.x) - 4 - 18,
+                headerBottom + 9, 18, 18);
+        if (!hasFriend) closeChatSearch();
+        chatSearchField.setVisible(hasFriend && chatSearchOpen);
+        searchOlderButton.visible = searchNewerButton.visible = searchCloseButton.visible = hasFriend && chatSearchOpen;
         // Someone calls while no chat is open: show that chat, with the ring bar on top.
         // Only for chats the list knows (a friend or a group): any other key would select nothing, every frame.
         Calls.Ring incoming = Calls.latestRing();
@@ -2565,6 +2987,10 @@ public class SocialScreen extends UiScreen {
         drawButton(g, inviteButton, mx, my);
         drawButton(g, moreButton, mx, my);
         if (callButton.visible) drawButton(g, callButton, mx, my);
+        if (searchButton.visible) {
+            drawButton(g, searchButton, mx, my);
+            if (chatSearchOpen) UiRender.roundBorder(g, searchButton.x, searchButton.y, searchButton.w, searchButton.h, 3, Theme.ACCENT);
+        }
         UiRender.divider(g, px, px + pw, headerBottom + CHAT_HEADER_H, Theme.DIVIDER);
         int key = selectedFriendId;
         String title = group != null ? group.name() : friend.name();
@@ -2630,6 +3056,10 @@ public class SocialScreen extends UiScreen {
             messagesTop = by + bannerH + 2;
         }
 
+        if (chatSearchOpen) {
+            drawSearchBar(g, px + 8, messagesTop + 4, pw - 16, mx, my);
+            messagesTop += SEARCH_BAR_H + 4;
+        }
         if (drawCallBar(g, px + 8, messagesTop + 4, pw - 16, key, mx, my)) messagesTop += CALL_H + 4;
 
         // Messages
@@ -2646,6 +3076,25 @@ public class SocialScreen extends UiScreen {
         List<ChatItem> items = layoutMessages(history, chatScroll.w - 16);
         int contentH = items.isEmpty() ? 0 : items.get(items.size() - 1).y() + items.get(items.size() - 1).h() + 10;
         chatScroll.setContentHeight(contentH);
+        // Older messages came in above: stay on the message that was the oldest one so far.
+        ChatItem oldest = null;
+        for (ChatItem item : items) {
+            if (item.day() == null) {
+                oldest = item;
+                break;
+            }
+        }
+        if (oldest != null && anchorId != null && lastMessageCount >= 0 && !oldest.message().id().equals(anchorId)) {
+            for (ChatItem item : items) {
+                if (item.day() == null && item.message().id().equals(anchorId)) {
+                    chatScroll.shift(item.y() - anchorY);
+                    wasAtBottom = false;
+                    break;
+                }
+            }
+        }
+        anchorId = oldest == null ? null : oldest.message().id();
+        anchorY = oldest == null ? 0 : oldest.y();
         if (history.size() != lastMessageCount) {
             if (scrollChatToBottom || wasAtBottom || lastMessageCount < 0) {
                 chatScroll.scrollToBottom(lastMessageCount < 0);
@@ -2658,7 +3107,19 @@ public class SocialScreen extends UiScreen {
             chatScroll.scrollToBottom(true);
         }
         lastContentH = contentH;
+        if (jumpTo != null) {
+            for (ChatItem item : items) {
+                if (item.day() == null && item.message().id().equals(jumpTo)) {
+                    chatScroll.center(6 + item.y(), item.h());
+                    jumpTo = null;
+                    scrollChatToBottom = false;
+                    break;
+                }
+            }
+        }
         chatScroll.update();
+        // Scrolled up to the oldest loaded message: the page before it comes in.
+        if (!history.isEmpty() && jumpTo == null && chatScroll.offset() < 30 && chat().hasOlder(key)) chat().loadOlder(key);
 
         textBoxes.clear();
         if (history.isEmpty()) {
@@ -2677,6 +3138,7 @@ public class SocialScreen extends UiScreen {
                 int iy = baseY + item.y();
                 if (iy + item.h() < chatScroll.y || iy > chatScroll.y + chatScroll.h) continue;
                 if (item.day() != null) drawDaySeparator(g, item.day(), left, right, iy);
+                else if (item.message().isCall()) drawCallLine(g, item.message(), left, right, iy);
                 else drawBubble(g, item, left, right, iy, inChat, mx, my);
             }
             hits.clearClip();
@@ -3083,6 +3545,15 @@ public class SocialScreen extends UiScreen {
                 previous = null;
                 previousDay = day;
             }
+            if (message.isCall()) {
+                // The call log is a line in the middle of the chat, not a bubble.
+                if (previous != null) y += 6;
+                items.add(new ChatItem(y, CALL_LINE_H, null, message, List.of(), 0, 0, 0, null, false, null, 0, 0, 0,
+                        null, null, null, false));
+                y += CALL_LINE_H;
+                previous = message;
+                continue;
+            }
             boolean grouped = previous != null && message.sameSender(previous)
                     && message.timestamp() - previous.timestamp() < GROUP_WINDOW_MS;
             if (previous != null) y += grouped ? 2 : 6;
@@ -3174,6 +3645,25 @@ public class SocialScreen extends UiScreen {
         UiRender.textCentered(g, this.font, label, cx, y + 3, Theme.TEXT_MUTED);
     }
 
+    /** A call log entry: phone icon, "Call ended · 3:12" and the time, in a pill in the middle of the chat. */
+    private void drawCallLine(Gfx g, ChatMessage message, int left, int right, int y) {
+        ChatMessage.CallEvent event = message.call().event();
+        boolean bad = event == ChatMessage.CallEvent.MISSED || event == ChatMessage.CallEvent.DECLINED;
+        int color = bad ? Theme.DANGER_HOVER : Theme.TEXT_SECONDARY;
+        String time = Instant.ofEpochMilli(message.timestamp()).atZone(ZoneId.systemDefault()).format(TIME_FORMAT);
+        int iconW = Icon.PHONE.width + 4;
+        int timeW = this.font.width(time) + 6;
+        String text = UiRender.ellipsize(this.font, message.callText(), Math.max(20, right - left - 24 - iconW - timeW));
+        int w = 12 + iconW + this.font.width(text) + timeW;
+        int x = (left + right - w) / 2;
+        boolean found = isSearchHit(message);
+        UiRender.roundRect(g, x, y, w, CALL_LINE_H, 4, found ? Theme.withAlpha(Theme.WARNING, 0x50) : Theme.SURFACE);
+        if (found && message.id().equals(currentSearchHit())) UiRender.roundBorder(g, x - 1, y - 1, w + 2, CALL_LINE_H + 2, 5, Theme.WARNING);
+        Icon.PHONE.draw(g, x + 6, y + (CALL_LINE_H - Icon.PHONE.height) / 2, 1, color);
+        UiRender.text(g, this.font, text, x + 6 + iconW, y + 3, color);
+        UiRender.text(g, this.font, time, x + w - timeW, y + 3, Theme.TEXT_MUTED);
+    }
+
     private void drawBubble(Gfx g, ChatItem item, int left, int right, int top, boolean inChat, int mx, int my) {
         ChatMessage message = item.message();
         if (item.showSender()) drawSenderLine(g, message, left, top);
@@ -3238,6 +3728,7 @@ public class SocialScreen extends UiScreen {
             drawMessageImages(g, message, item.images(), ix, hasText ? y + 3 : y, hasText ? bg : Theme.WINDOW, inChat, mx, my);
         }
         if (message.hasVoice()) drawVoice(g, message, bx, y, item.bubbleW(), out, inChat, mx, my);
+        drawSearchMarks(g, item, bx, y);
         drawSelection(g, item, bx, y, out);
         int ty = y + item.textTop() + 4;
         for (FormattedCharSequence line : item.lines()) {
@@ -3263,6 +3754,52 @@ public class SocialScreen extends UiScreen {
             drawLinkCard(g, item.preview(), bx + 3, y + item.cardTop(), item.cardW(), item.cardH(), out, bg, inChat, mx, my);
         }
         if (editing) UiRender.roundBorder(g, bx - 1, y - 1, item.bubbleW() + 2, bubbleH + 2, 6, Theme.ACCENT);
+        else if (message.id().equals(currentSearchHit())) UiRender.roundBorder(g, bx - 1, y - 1, item.bubbleW() + 2, bubbleH + 2, 6, Theme.WARNING);
+    }
+
+    /** Marks where the searched text appears in a message; brighter in the hit the search bar is on. */
+    private void drawSearchMarks(Gfx g, ChatItem item, int bx, int y) {
+        if (item.lineStarts() == null || !isSearchHit(item.message())) return;
+        String text = item.message().text();
+        String lower = text.toLowerCase(Locale.ROOT);
+        String q = chatSearchQuery.toLowerCase(Locale.ROOT);
+        // Lower-casing changed the length (rare letters): positions would not match the text.
+        if (lower.length() != text.length() || q.isEmpty()) return;
+        int color = Theme.withAlpha(Theme.WARNING, item.message().id().equals(currentSearchHit()) ? 0xA0 : 0x55);
+        int[] starts = item.lineStarts(), ends = item.lineEnds();
+        for (int at = lower.indexOf(q); at >= 0; at = lower.indexOf(q, at + q.length())) {
+            int ty = y + item.textTop() + 4;
+            for (int i = 0; i < starts.length; i++, ty += 10) {
+                int from = Math.max(at, starts[i]), to = Math.min(at + q.length(), ends[i]);
+                if (from >= to) continue;
+                int x0 = bx + 6 + textWidth(text.substring(starts[i], from));
+                int x1 = bx + 6 + textWidth(text.substring(starts[i], to));
+                UiRender.fill(g, x0, ty - 1, x1, ty + 9, color);
+            }
+        }
+    }
+
+    /** Search field of the open chat, "3/12", older and newer hit, close. */
+    private void drawSearchBar(Gfx g, int x, int y, int w, int mx, int my) {
+        int right = x + w;
+        searchCloseButton.bounds(right - 18, y + 1, 18, 18);
+        searchNewerButton.bounds(searchCloseButton.x - 20, y + 1, 18, 18);
+        searchOlderButton.bounds(searchNewerButton.x - 20, y + 1, 18, 18);
+        String status;
+        if (searchLoading) status = null;
+        else if (chatSearchQuery.length() < 2) status = "";
+        else if (searchHits.isEmpty()) status = trs("search.none");
+        else status = trs("search.count", searchIndex + 1, searchHits.size());
+        int statusW = Math.max(30, status == null ? 30 : this.font.width(status) + 8);
+        int statusX = searchOlderButton.x - 4 - statusW;
+        chatSearchField.setBounds(x + 2, y, statusX - 4 - (x + 2), SEARCH_BAR_H);
+        chatSearchField.draw(g, mx, my);
+        if (status == null) UiRender.spinner(g, statusX + statusW / 2, y + SEARCH_BAR_H / 2, Theme.TEXT_MUTED);
+        else UiRender.textRight(g, this.font, status, statusX + statusW, y + 6,
+                searchHits.isEmpty() && chatSearchQuery.length() >= 2 ? Theme.DANGER_HOVER : Theme.TEXT_SECONDARY);
+        drawButton(g, searchOlderButton, mx, my);
+        drawButton(g, searchNewerButton, mx, my);
+        drawButton(g, searchCloseButton, mx, my);
     }
 
     // --- Links ---
@@ -3400,6 +3937,10 @@ public class SocialScreen extends UiScreen {
             pendingShareText = null;
             return true;
         }
+        if (chatSearchOpen && !emojiPicker.isOpen() && viewer == null) {
+            closeChatSearch();
+            return true;
+        }
         if (emojiPicker.isOpen()) {
             emojiPicker.close();
             return true;
@@ -3426,7 +3967,8 @@ public class SocialScreen extends UiScreen {
     /** Ctrl+C copies selected message text (the fields copy their own selection while focused). */
     @Override
     protected boolean onCopy() {
-        if (chatField.isFocused() || searchField.isFocused() || groupNameField.isFocused() || selMessageId == null) return false;
+        if (chatField.isFocused() || searchField.isFocused() || groupNameField.isFocused() || chatSearchField.isFocused()
+                || selMessageId == null) return false;
         if (!hasChat()) return false;
         ChatMessage message = findMessage(chat().history(selectedFriendId), selMessageId);
         String text = message == null ? null : selectedText(message);
@@ -3481,11 +4023,16 @@ public class SocialScreen extends UiScreen {
             if (imageButton.visible && imageButton.click(mx, my)) return true;
             if (micButton.visible && micButton.click(mx, my)) return true;
             if (callButton.visible && callButton.click(mx, my)) return true;
-            for (UiButton b : new UiButton[]{closeButton, settingsButton, craftShotButton, addButton, groupButton, sendButton, emojiButton, inviteButton,
+            if (searchButton.visible && searchButton.click(mx, my)) return true;
+            for (UiButton b : new UiButton[]{searchOlderButton, searchNewerButton, searchCloseButton}) {
+                if (b.visible && b.click(mx, my)) return true;
+            }
+            for (UiButton b : new UiButton[]{sidebarButton, closeButton, settingsButton, craftShotButton, addButton, groupButton, sendButton, emojiButton, inviteButton,
                     moreButton, groupSaveButton, groupCloseButton}) {
                 if (b.click(mx, my)) return true;
             }
-            if (clickField(searchField, mx, my) || clickField(chatField, mx, my) || clickField(groupNameField, mx, my)) return true;
+            if (clickField(searchField, mx, my) || clickField(chatField, mx, my) || clickField(groupNameField, mx, my)
+                    || clickField(chatSearchField, mx, my)) return true;
             if (beginTextSelection(mx, my)) return true;
             // Any other left click ends a text selection.
             clearTextSelection();
@@ -3555,8 +4102,19 @@ public class SocialScreen extends UiScreen {
                 if (canSubmitGroupView()) submitGroupView();
                 return true;
             }
+            if (chatSearchField.isFocused()) {
+                // Enter goes to the next older hit, Shift+Enter back to newer ones.
+                String text = chatSearchField.getValue().strip();
+                if (!text.equals(chatSearchQuery)) runChatSearch(text);
+                else stepSearch(ClientCompat.shiftDown() ? -1 : 1);
+                return true;
+            }
         }
         if (!hasChat() || groupView != null) return false;
+        if (key == InputConstants.KEY_F && ClientCompat.controlDown() && chat().supportsSearch()) {
+            openChatSearch();
+            return true;
+        }
         // Arrow up in an empty composer edits the newest own message, like in most chat apps.
         if (key == InputConstants.KEY_UP && chatField.isFocused() && editingMessage == null
                 && chatField.getValue().isEmpty() && pending().isEmpty()) {

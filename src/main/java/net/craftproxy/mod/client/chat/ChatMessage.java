@@ -21,11 +21,28 @@ import java.util.List;
  * @param reactions    emoji reactions in the order they were first used, never {@code null}
  * @param voiceUrl     absolute URL of an attached voice message (16-bit PCM WAV), {@code null} when there is none
  * @param voiceMs      length of the voice message in milliseconds, 0 when unknown
+ * @param call         call log entry instead of a message (who did it is the sender), {@code null} for messages
  */
 public record ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
                           List<String> images, long editedAt, boolean deleted, String senderName, String senderUuid,
-                          List<Reaction> reactions, String voiceUrl, int voiceMs) {
+                          List<Reaction> reactions, String voiceUrl, int voiceMs, Call call) {
     public enum State {SENDING, SENT, FAILED}
+
+    /** What happened in a call of the chat; the sender of the entry is who did it. */
+    public enum CallEvent {STARTED, ACCEPTED, DECLINED, MISSED, ENDED}
+
+    /**
+     * A call log entry.
+     *
+     * @param event           what happened
+     * @param durationSeconds length of an ended call, 0 otherwise
+     */
+    public record Call(CallEvent event, int durationSeconds) {
+        /** Only a missed call is news: it counts as unread and shows a toast, the rest of the log stays quiet. */
+        public boolean quiet() {
+            return event != CallEvent.MISSED;
+        }
+    }
 
     /** One emoji under a message and who reacted with it. */
     public record Reaction(String emoji, List<Integer> userIds, List<String> usernames) {
@@ -47,6 +64,12 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
             voiceUrl = null;
             voiceMs = 0;
         }
+    }
+
+    public ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
+                       List<String> images, long editedAt, boolean deleted, String senderName, String senderUuid,
+                       List<Reaction> reactions, String voiceUrl, int voiceMs) {
+        this(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, voiceUrl, voiceMs, null);
     }
 
     public ChatMessage(String id, int friendId, boolean outgoing, String text, long timestamp, State state,
@@ -75,15 +98,15 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
     }
 
     public ChatMessage withState(State state) {
-        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, voiceUrl, voiceMs);
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, voiceUrl, voiceMs, call);
     }
 
     public ChatMessage withText(String text, long editedAt) {
-        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, voiceUrl, voiceMs);
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, voiceUrl, voiceMs, call);
     }
 
     public ChatMessage withReactions(List<Reaction> reactions) {
-        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, voiceUrl, voiceMs);
+        return new ChatMessage(id, friendId, outgoing, text, timestamp, state, images, editedAt, deleted, senderName, senderUuid, reactions, voiceUrl, voiceMs, call);
     }
 
     /** The placeholder that stays in the conversation once the message was deleted. */
@@ -93,6 +116,10 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
 
     public boolean edited() {
         return editedAt > 0;
+    }
+
+    public boolean isCall() {
+        return call != null;
     }
 
     public boolean hasVoice() {
@@ -110,7 +137,7 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
 
     /** Whether {@code other} comes from the same person (bubbles of one sender are grouped together). */
     public boolean sameSender(ChatMessage other) {
-        if (other == null || outgoing != other.outgoing) return false;
+        if (other == null || outgoing != other.outgoing || isCall() || other.isCall()) return false;
         if (outgoing || !inGroup()) return true;
         return senderName != null && senderName.equalsIgnoreCase(other.senderName);
     }
@@ -118,8 +145,33 @@ public record ChatMessage(String id, int friendId, boolean outgoing, String text
     /** One-line text for lists and toasts: image-only messages get a placeholder instead of nothing. */
     public String previewText() {
         if (deleted) return I18n.get("screen.craftproxy.social.chat.deleted");
+        if (call != null) return callText();
         if (text != null && !text.isBlank()) return text;
         if (hasVoice()) return I18n.get("screen.craftproxy.social.chat.voice");
         return hasImages() ? I18n.get("screen.craftproxy.social.chat.attachment") : "";
+    }
+
+    /**
+     * Line of a call log entry: "You started a call", "Missed call from Ari", "Call ended · 12:34".
+     * Without the sender's name (list previews of direct chats) the text leaves the name out.
+     */
+    public String callText() {
+        if (call == null) return "";
+        String key = "screen.craftproxy.social.call_log." + call.event().name().toLowerCase(java.util.Locale.ROOT);
+        String text;
+        if (call.event() == CallEvent.ENDED) {
+            text = I18n.get(key);
+            int s = call.durationSeconds();
+            if (s > 0) {
+                String length = s >= 3600 ? String.format("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                        : String.format("%d:%02d", s / 60, s % 60);
+                text += " · " + length;
+            }
+        } else if (outgoing) {
+            text = I18n.get(key + ".you");
+        } else {
+            text = senderName != null ? I18n.get(key + ".other", senderName) : I18n.get(key + ".anonymous");
+        }
+        return text;
     }
 }

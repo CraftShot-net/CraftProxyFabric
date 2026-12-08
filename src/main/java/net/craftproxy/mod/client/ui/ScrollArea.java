@@ -68,6 +68,19 @@ public class ScrollArea {
         clamp();
     }
 
+    /** Scrolls so the range [{@code top}, {@code top + height}) sits in the middle of the view. */
+    public void center(int top, int height) {
+        target = top + height / 2.0F - h / 2.0F;
+        clamp();
+    }
+
+    /** Moves the view by {@code delta} at once, e.g. to stay on the same content after more was inserted above. */
+    public void shift(int delta) {
+        target += delta;
+        current += delta;
+        clamp();
+    }
+
     private void clamp() {
         target = Math.max(0, Math.min(target, maxScroll()));
         current = Math.max(0, Math.min(current, Math.max(maxScroll(), 0)));

@@ -831,7 +831,9 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
             return;
         }
         // A message deleted before it was ever seen only shows up as a placeholder, without a toast.
-        if (message.sender_id() != myUserId && !Boolean.TRUE.equals(message.deleted())) {
+        // The call log stays quiet except for missed calls (the ring already had its toast).
+        ChatMessage.Call call = toCall(message.call());
+        if (message.sender_id() != myUserId && !Boolean.TRUE.equals(message.deleted()) && (call == null || !call.quiet())) {
             if (!ChatGroup.isGroupKey(friendId) && message.sender() != null && message.sender().username() != null) {
                 names.put(friendId, message.sender().username());
             }
@@ -906,6 +908,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                         .as(MessagesResponse.class);
 
                 if (response != null && response.messages() != null) {
+                    conversation.hasOlder = !Boolean.FALSE.equals(response.has_more()) && !response.messages().isEmpty();
                     List<ChatMessage> loaded = new ArrayList<>();
                     for (MessageDto message : response.messages()) {
                         loaded.add(toChatMessage(message, friendId));
@@ -929,6 +932,154 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 conversation.loading = false;
             }
         });
+    }
+
+    @Override
+    public boolean hasOlder(int key) {
+        Conversation conversation = conversations.get(key);
+        return conversation != null && conversation.loaded && conversation.hasOlder;
+    }
+
+    @Override
+    public CompletableFuture<Boolean> loadOlder(int key) {
+        Conversation conversation = conversations.get(key);
+        if (conversation == null || !conversation.loaded || !conversation.hasOlder || conversation.loadingOlder) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return CompletableFuture.supplyAsync(() -> fetchOlder(conversation, key));
+    }
+
+    @Override
+    public CompletableFuture<Boolean> loadUntil(int key, String messageId) {
+        Conversation conversation = conversations.get(key);
+        long target = parseId(messageId);
+        if (conversation == null || target < 0) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            // The newest page first, if the chat was never opened.
+            for (int wait = 0; !conversation.loaded && wait < 100; wait++) {
+                loadHistory(conversation, key);
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            // At most 40 pages (2000 messages) back.
+            for (int page = 0; page < 40; page++) {
+                List<ChatMessage> messages = conversation.messages;
+                if (!messages.isEmpty() && parseId(messages.get(0).id()) <= target) {
+                    return messages.stream().anyMatch(m -> m.id().equals(messageId));
+                }
+                if (!conversation.hasOlder || !fetchOlder(conversation, key)) {
+                    break;
+                }
+            }
+            return conversation.messages.stream().anyMatch(m -> m.id().equals(messageId));
+        });
+    }
+
+    /** Loads the page before the oldest loaded message (blocking); returns whether messages were added. */
+    private boolean fetchOlder(Conversation conversation, int key) {
+        synchronized (conversation.olderLock) {
+            conversation.loadingOlder = true;
+            try {
+                List<ChatMessage> current = conversation.messages;
+                if (current.isEmpty() || !conversation.hasOlder) {
+                    return false;
+                }
+                MessagesResponse response = api
+                        .get("/api/v2/messages/conversations/" + conversation.conversationId
+                                + "/messages?include_deleted=1&before_id=" + parseId(current.get(0).id()))
+                        .as(MessagesResponse.class);
+                if (response == null || response.messages() == null) {
+                    return false;
+                }
+                conversation.hasOlder = Boolean.TRUE.equals(response.has_more()) && !response.messages().isEmpty();
+                if (response.messages().isEmpty()) {
+                    return false;
+                }
+                synchronized (conversation) {
+                    Set<String> known = new HashSet<>();
+                    List<ChatMessage> merged = new ArrayList<>(conversation.messages);
+                    for (ChatMessage message : merged) known.add(message.id());
+                    for (MessageDto dto : response.messages()) {
+                        if (known.add(String.valueOf(dto.id()))) merged.add(toChatMessage(dto, key));
+                    }
+                    merged.sort(BY_ID);
+                    conversation.replaceMessages(merged);
+                }
+                notifyListeners(key);
+                return true;
+            } catch (Exception e) {
+                return false;
+            } finally {
+                conversation.loadingOlder = false;
+            }
+        }
+    }
+
+    @Override
+    public boolean supportsSearch() {
+        return true;
+    }
+
+    @Override
+    public CompletableFuture<List<ChatMessage>> search(String query, int key) {
+        String q = query == null ? "" : query.strip();
+        if (q.length() < 2) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        Conversation only = key >= 0 ? conversations.get(key) : null;
+        if (key >= 0 && only == null) {
+            // A chat without any message yet.
+            return CompletableFuture.completedFuture(List.of());
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            String path = "/api/v2/messages/search?q=" + java.net.URLEncoder.encode(q.length() > 100 ? q.substring(0, 100) : q,
+                    java.nio.charset.StandardCharsets.UTF_8) + (only != null ? "&conversation_id=" + only.conversationId : "");
+            HttpUtils.Response raw;
+            try {
+                raw = api.get(path);
+            } catch (HttpUtils.HttpUtilsException e) {
+                throw new ChatSendException(ChatSendException.Reason.FAILED, e.getMessage());
+            }
+            if (!raw.isSuccessful()) {
+                throw new ChatSendException(failureReason(raw), "Search failed (" + raw.status() + ")");
+            }
+            SearchResponse response = raw.as(SearchResponse.class);
+            List<ChatMessage> results = new ArrayList<>();
+            if (response == null || response.results() == null) {
+                return results;
+            }
+            for (SearchResultDto hit : response.results()) {
+                int chatKey = searchKey(hit);
+                if (chatKey < 0) continue;
+                SenderDto sender = hit.sender();
+                results.add(new ChatMessage(String.valueOf(hit.id()), chatKey, hit.sender_id() == myUserId,
+                        hit.content() == null ? "" : hit.content(), parseTimestamp(hit.created_at(), 0L), ChatMessage.State.SENT,
+                        List.of(), 0L, false, sender == null ? null : sender.username(), sender == null ? null : sender.uuid()));
+            }
+            return results;
+        });
+    }
+
+    /** Key of the chat a search result belongs to; a direct chat not known yet gets registered (like a ring). */
+    private int searchKey(SearchResultDto hit) {
+        int key = friendIdForConversation(hit.conversation_id());
+        if (key >= 0) return key;
+        SearchConversationDto chat = hit.conversation();
+        if (chat == null) return -1;
+        if ("group".equalsIgnoreCase(chat.type())) {
+            return ChatGroup.keyOf(hit.conversation_id());
+        }
+        OtherUserDto other = chat.other_user();
+        if (other == null) return -1;
+        if (other.username() != null) names.put(other.id(), other.username());
+        conversations.putIfAbsent(other.id(), new Conversation(hit.conversation_id()));
+        return other.id();
     }
 
     /** Fetches new messages of the open conversation (fallback when Reverb is down). */
@@ -1027,7 +1178,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                             latest.id() == null ? "preview" : String.valueOf(latest.id()),
                             friendId, outgoing, displayText(latest.content(), latest.has_attachments(), Boolean.TRUE.equals(latest.has_voice())),
                             activity, ChatMessage.State.SENT, List.of(), 0L, false,
-                            outgoing ? null : latest.sender_name(), null);
+                            outgoing ? null : latest.sender_name(), null, List.of(), null, 0, toCall(latest.call()));
                 }
 
                 if (isVisible(friendId)) {
@@ -1121,8 +1272,22 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 sender == null ? null : sender.uuid(),
                 reactions(message.reactions()),
                 storageUrl(message.voice()),
-                message.voice_duration() == null ? 0 : message.voice_duration()
+                message.voice_duration() == null ? 0 : message.voice_duration(),
+                toCall(message.call())
         );
+    }
+
+    /** Call log entry of a message, {@code null} for ordinary messages and unknown events of newer backends. */
+    private static ChatMessage.Call toCall(CallDto call) {
+        if (call == null || call.event() == null) {
+            return null;
+        }
+        try {
+            ChatMessage.CallEvent event = ChatMessage.CallEvent.valueOf(call.event().toUpperCase(java.util.Locale.ROOT));
+            return new ChatMessage.Call(event, call.duration() == null ? 0 : Math.max(0, call.duration()));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
@@ -1218,7 +1383,19 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private record SendResponse(boolean success, MessageDto message) {
     }
 
-    private record MessagesResponse(List<MessageDto> messages, List<Integer> deleted_ids) {
+    /** {@code has_more} only comes with pages ({@code before_id}). */
+    private record MessagesResponse(List<MessageDto> messages, List<Integer> deleted_ids, Boolean has_more) {
+    }
+
+    private record SearchResponse(List<SearchResultDto> results) {
+    }
+
+    private record SearchResultDto(int id, int conversation_id, int sender_id, String content, String created_at,
+                                   SenderDto sender, SearchConversationDto conversation) {
+    }
+
+    /** {@code other_user} is the chat partner in direct chats, {@code null} in groups. */
+    private record SearchConversationDto(String type, String name, OtherUserDto other_user) {
     }
 
     private record ConversationsResponse(int my_id, List<ConversationDto> conversations) {
@@ -1232,7 +1409,11 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
 
     /** {@code id}, {@code sender_id} and {@code created_at} are missing on older backends. */
     private record LatestMessageDto(Integer id, Integer sender_id, String content, boolean has_attachments,
-                                    String sender_name, String created_at, Boolean has_voice) {
+                                    String sender_name, String created_at, Boolean has_voice, CallDto call) {
+    }
+
+    /** {@code event}: started, accepted, declined, missed or ended; {@code duration} in seconds for ended calls. */
+    private record CallDto(String event, Integer duration) {
     }
 
     private record CallGrantDto(String host, int port, String token, String key, int user_id) {
@@ -1247,7 +1428,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     /** {@code deleted} is only set on placeholders ({@code include_deleted=1}). */
     private record MessageDto(int id, int conversation_id, int sender_id, String content, JsonElement attachments,
                               String created_at, String edited_at, Boolean deleted, SenderDto sender,
-                              List<ReactionDto> reactions, String voice, Integer voice_duration) {
+                              List<ReactionDto> reactions, String voice, Integer voice_duration, CallDto call) {
     }
 
     private record ReactionDto(String emoji, List<Integer> user_ids, List<String> usernames) {
@@ -1264,6 +1445,10 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         volatile long lastMessageId;
         volatile boolean loaded;
         volatile boolean loading;
+        /** Unknown until the first page arrived; then the backend's {@code has_more}. */
+        volatile boolean hasOlder = true;
+        volatile boolean loadingOlder;
+        final Object olderLock = new Object();
 
         Conversation(int conversationId) {
             this.conversationId = conversationId;

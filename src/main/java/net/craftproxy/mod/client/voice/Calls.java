@@ -120,8 +120,12 @@ public final class Calls {
 
     public static void hangUp() {
         if (session == null && !connecting) return;
-        if (waitingForAnswer()) ChatServices.get().callSignal(sessionKey, "cancel");
-        end(null);
+        if (waitingForAnswer()) {
+            ChatServices.get().callSignal(sessionKey, "cancel");
+            end(null, false);
+        } else {
+            end(null);
+        }
     }
 
     public static void toggleMute() {
@@ -210,6 +214,17 @@ public final class Calls {
     }
 
     private static void end(String message) {
+        end(message, true);
+    }
+
+    /**
+     * Leaves the call. With {@code leave} CraftShot hears about it for the chat's call log ("Call ended · 3:12");
+     * a cancelled or declined ring was already logged by its own signal.
+     */
+    private static void end(String message, boolean leave) {
+        if (leave && sessionKey >= 0 && (session != null || connecting)) {
+            ChatServices.get().callSignal(sessionKey, "leave");
+        }
         if (session != null) session.close();
         session = null;
         connecting = false;
@@ -250,7 +265,7 @@ public final class Calls {
                 case CANCEL -> rings.remove(event.key());
                 case DECLINE -> {
                     if (inCall(event.key()) && waitingForAnswer() && !isGroup(event.key())) {
-                        end(I18n.get("craftproxy.call.notice.declined", event.username()));
+                        end(I18n.get("craftproxy.call.notice.declined", event.username()), false);
                     }
                 }
             }
@@ -276,7 +291,7 @@ public final class Calls {
         }
         if (waitingForAnswer() && session != null && !isGroup(sessionKey) && now - startedAt > NO_ANSWER_MS) {
             ChatServices.get().callSignal(sessionKey, "cancel");
-            end(I18n.get("craftproxy.call.notice.no_answer"));
+            end(I18n.get("craftproxy.call.notice.no_answer"), false);
             return;
         }
         // Incoming: a bell every two seconds. Outgoing: a soft tone every three, while nobody answered.

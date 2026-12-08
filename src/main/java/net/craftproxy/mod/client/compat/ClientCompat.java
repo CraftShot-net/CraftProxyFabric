@@ -168,6 +168,23 @@ public final class ClientCompat {
         //?}
     }
 
+    /** Whether Ctrl (Cmd on macOS) is held. */
+    public static boolean controlDown() {
+        //? if >=1.21.9 {
+        return Minecraft.getInstance().hasControlDown();
+        //?} else {
+        //return Screen.hasControlDown();
+        //?}
+    }
+
+    public static boolean shiftDown() {
+        //? if >=1.21.9 {
+        return Minecraft.getInstance().hasShiftDown();
+        //?} else {
+        //return Screen.hasShiftDown();
+        //?}
+    }
+
     /** Whether a vanilla widget is shown (the field became protected in 26.4). */
     public static boolean isVisible(AbstractWidget widget) {
         //? if >=26.4 {

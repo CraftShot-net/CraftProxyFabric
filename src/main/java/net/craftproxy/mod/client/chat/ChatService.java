@@ -128,6 +128,43 @@ public interface ChatService {
     default void addCallListener(Consumer<CallEvent> listener) {
     }
 
+    // --- History and search ---
+
+    /** Whether the chat {@code key} has messages older than the loaded ones. */
+    default boolean hasOlder(int key) {
+        return false;
+    }
+
+    /** Loads the next page of older messages of chat {@code key}; completes with whether any were added. */
+    default CompletableFuture<Boolean> loadOlder(int key) {
+        return CompletableFuture.completedFuture(false);
+    }
+
+    /**
+     * Loads older pages of chat {@code key} until the message {@code messageId} is in {@link #history};
+     * completes with whether it is there.
+     */
+    default CompletableFuture<Boolean> loadUntil(int key, String messageId) {
+        for (ChatMessage message : history(key)) {
+            if (message.id().equals(messageId)) return CompletableFuture.completedFuture(true);
+        }
+        return CompletableFuture.completedFuture(false);
+    }
+
+    /** Whether message text can be searched with {@link #search}. */
+    default boolean supportsSearch() {
+        return false;
+    }
+
+    /**
+     * Messages whose text contains {@code query}, newest first: in chat {@code key}, or in every chat with -1.
+     * The {@link ChatMessage#friendId()} of each result is the key of its chat.
+     */
+    default CompletableFuture<List<ChatMessage>> search(String query, int key) {
+        return CompletableFuture.failedFuture(
+                new ChatSendException(ChatSendException.Reason.UNSUPPORTED, "Search is not supported"));
+    }
+
     /** Whether the player may edit and delete their own sent messages. */
     default boolean supportsEditing() {
         return false;
