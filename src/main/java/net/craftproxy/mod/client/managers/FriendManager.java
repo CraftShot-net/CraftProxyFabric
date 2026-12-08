@@ -38,6 +38,12 @@ public class FriendManager {
     /** {@code afk}, {@code idle_since} and {@code current_server} are missing on older backends. */
     public record IngameStatusResponse(String username, boolean is_ingame_online, String last_seen,
                                        Boolean afk, String idle_since, String current_server) {}
+    /**
+     * Online (website, mod or addon) and server of a friend as CraftShot shows them, from
+     * {@code /api/v2/friends/presence} or the live {@code presence.updated} event.
+     */
+    public record FriendPresenceDto(int user_id, boolean is_online, String current_server) {}
+    public record FriendPresencesResponse(List<FriendPresenceDto> presences) {}
 
     // --- Caches ---
     private final CopyOnWriteArrayList<UserDto> cachedFriends = new CopyOnWriteArrayList<>();
@@ -67,6 +73,8 @@ public class FriendManager {
         if (instance != null) {
             instance.stopPolling();
         }
+        // Statuses belong to the account they were loaded for
+        net.craftproxy.mod.client.social.FriendPresence.reset();
         instance = new FriendManager(proxyBaseUrl, proxyToken, socialBaseUrl, socialToken);
         instance.startPolling();
     }
@@ -222,6 +230,7 @@ public class FriendManager {
                 cachedFriends.clear();
                 cachedFriends.addAll(fresh);
                 notifyListeners(friendsListeners, cachedFriends);
+                net.craftproxy.mod.client.social.FriendPresence.onFriendsPolled(this);
             }
         } catch (Exception ignored) {}
 
@@ -405,6 +414,28 @@ public class FriendManager {
     }
 
     // --- Status Calls ---
+
+    /** Online status of all friends (blocking), or {@code null} when it failed or the backend is too old. */
+    public List<FriendPresenceDto> fetchFriendPresences() {
+        try {
+            HttpUtils.Response res = socialApi.get("/api/v2/friends/presence");
+            if (res.isSuccessful()) {
+                FriendPresencesResponse body = res.as(FriendPresencesResponse.class);
+                return body != null ? body.presences() : null;
+            }
+        } catch (Exception e) {
+            logPollError(e);
+        }
+        return null;
+    }
+
+    /** The friend with this id, or {@code null} when it is not (or not yet) in the friends list. */
+    public UserDto friendById(int id) {
+        for (UserDto friend : cachedFriends) {
+            if (friend.id() == id) return friend;
+        }
+        return null;
+    }
     public CompletableFuture<IngameStatusResponse> getIngameOnlineStatus(String username) {
         return CompletableFuture.supplyAsync(() -> {
             HttpUtils.Response res = socialApi.get("/api/v2/mod-status/" + username);

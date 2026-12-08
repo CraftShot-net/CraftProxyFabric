@@ -68,6 +68,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private final List<Consumer<Integer>> listeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<ChatMessage>> incomingListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<CallEvent>> callListeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<FriendManager.FriendPresenceDto>> presenceListeners = new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService poller;
     private final ReverbClient reverb;
     private volatile int activeFriendId = -1;
@@ -218,6 +219,33 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     @Override
     public void addCallListener(Consumer<CallEvent> listener) {
         callListeners.add(listener);
+    }
+
+    @Override
+    public void addPresenceListener(Consumer<FriendManager.FriendPresenceDto> listener) {
+        presenceListeners.add(listener);
+    }
+
+    @Override
+    public boolean isPushConnected() {
+        return reverb != null && reverb.isConnected();
+    }
+
+    /** {@code presence.updated}: a mutual or DM partner went online or offline or changed servers. */
+    private void onPresenceEvent(JsonObject payload) {
+        if (!payload.has("user_id") || !payload.has("is_online")) return;
+        JsonElement server = payload.get("current_server");
+        FriendManager.FriendPresenceDto presence = new FriendManager.FriendPresenceDto(
+                payload.get("user_id").getAsInt(),
+                payload.get("is_online").getAsBoolean(),
+                server == null || server.isJsonNull() ? null : server.getAsString());
+        for (Consumer<FriendManager.FriendPresenceDto> listener : presenceListeners) {
+            try {
+                listener.accept(presence);
+            } catch (Exception e) {
+                System.out.println("[CraftProxy] Presence listener failed: " + e);
+            }
+        }
     }
 
     /** {@code call.ring} / {@code call.signal}: rings, cancels and declines of other members. */
@@ -748,6 +776,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                     }
                 }
                 case "call.ring", "call.signal" -> onCallEvent(event, payload);
+                case "presence.updated" -> onPresenceEvent(payload);
                 default -> {
                 }
             }

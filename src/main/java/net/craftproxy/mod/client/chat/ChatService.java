@@ -128,6 +128,15 @@ public interface ChatService {
     default void addCallListener(Consumer<CallEvent> listener) {
     }
 
+    /** Called when a friend's online status or server changes, pushed live (on any thread). */
+    default void addPresenceListener(Consumer<net.craftproxy.mod.client.managers.FriendManager.FriendPresenceDto> listener) {
+    }
+
+    /** Whether live pushes arrive right now; without them presence has to be polled. */
+    default boolean isPushConnected() {
+        return false;
+    }
+
     // --- History and search ---
 
     /** Whether the chat {@code key} has messages older than the loaded ones. */

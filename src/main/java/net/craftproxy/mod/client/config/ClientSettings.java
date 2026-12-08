@@ -46,6 +46,9 @@ public final class ClientSettings {
         // Members of the current call (heads, who speaks) at the top left while playing
         CALL_OVERLAY("call_overlay", true),
         WORLD_INVITE_TOASTS("world_invite_toasts", true),
+        // A friend came online or went offline (on CraftShot at all), and switched servers (FriendPresence)
+        FRIEND_STATUS_TOASTS("friend_status_toasts", true),
+        FRIEND_SERVER_TOASTS("friend_server_toasts", true),
         // In-game CraftShot: comments, mentions and new followers (never likes)
         CRAFTSHOT_TOASTS("craftshot_toasts", true),
         DESKTOP_NOTIFICATIONS("desktop_notifications", true),

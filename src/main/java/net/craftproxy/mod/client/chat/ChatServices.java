@@ -9,6 +9,7 @@ public final class ChatServices {
 
     static {
         current.addCallListener(net.craftproxy.mod.client.voice.Calls::onEvent);
+        current.addPresenceListener(net.craftproxy.mod.client.social.FriendPresence::onPush);
     }
 
     private ChatServices() {
@@ -22,6 +23,7 @@ public final class ChatServices {
         ChatService previous = current;
         current = service;
         service.addCallListener(net.craftproxy.mod.client.voice.Calls::onEvent);
+        service.addPresenceListener(net.craftproxy.mod.client.social.FriendPresence::onPush);
         // A call belongs to the account it was made with.
         if (previous != service) net.craftproxy.mod.client.voice.Calls.reset();
 
