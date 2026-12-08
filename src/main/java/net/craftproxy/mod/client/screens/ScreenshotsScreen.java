@@ -82,6 +82,8 @@ public class ScreenshotsScreen extends UiScreen {
     /** Screenshots picked for one CraftShot post (a gallery when more than one), in the order picked. */
     private final List<Path> selected = new ArrayList<>();
     private UiTextField captionField;
+    /** Text of the editor's text tool; a widget of this screen, so it survives resizes like the caption. */
+    private UiTextField editorTextField;
     private UiButton postButton;
     private UiButton cancelSelectionButton;
     private boolean posting;
@@ -189,6 +191,11 @@ public class ScreenshotsScreen extends UiScreen {
         captionField.setValue(caption);
         captionField.setVisible(false);
         this.addRenderableWidget(captionField.box);
+        String editorText = editorTextField != null ? editorTextField.getValue() : "";
+        editorTextField = new UiTextField(this.font, 200, tr("editor.text_placeholder"), Icon.TEXT);
+        editorTextField.setValue(editorText);
+        editorTextField.setVisible(false);
+        this.addRenderableWidget(editorTextField.box);
         postButton = new UiButton(tr("post.button"), Icon.SEND, UiButton.Style.PRIMARY, this::postSelection)
                 .enabledWhen(() -> !posting && !selected.isEmpty());
         cancelSelectionButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, trs("post.cancel"), this::clearSelection);
@@ -229,6 +236,7 @@ public class ScreenshotsScreen extends UiScreen {
             textures.close();
             textures = null;
         }
+        if (editor != null) editor.releaseLayer();
     }
 
     @Override
@@ -327,6 +335,7 @@ public class ScreenshotsScreen extends UiScreen {
 
     /** Called by the editor when it closes; {@code saved} is the written file or null. */
     void closeEditor(Path saved) {
+        if (editor != null) editor.dispose();
         editor = null;
         mode = Mode.VIEWER;
         if (saved != null) {
@@ -548,6 +557,10 @@ public class ScreenshotsScreen extends UiScreen {
         openDialog(dialog);
     }
 
+    UiTextField editorTextField() {
+        return editorTextField;
+    }
+
     /** Size of the source image once anything of it is loaded, else {@code null}. */
     int[] sourceSize(Shot shot, int areaW, int areaH) {
         ScreenshotTextures.Handle fit = textures.get(shot, Math.max(areaW, areaH) * guiScale());
@@ -610,6 +623,7 @@ public class ScreenshotsScreen extends UiScreen {
         poll();
         hits.clear();
         if (mode != Mode.GALLERY && ClientCompat.isVisible(captionField.box)) captionField.setVisible(false);
+        if (mode != Mode.EDITOR && ClientCompat.isVisible(editorTextField.box)) editorTextField.setVisible(false);
         if (mode == Mode.EDITOR && editor != null) {
             editor.draw(g, mx, my, this.width, this.height);
         } else if (mode == Mode.VIEWER && current() != null) {
