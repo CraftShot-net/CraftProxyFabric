@@ -2,7 +2,8 @@
 
 ## 1.8.1
 
-- Minecraft 26.4 support. This release is only published for 26.4; the other versions stay on 1.8.0.
+- Minecraft 26.4 support.
+- Typing in a menu's text field no longer opens CraftProxy menus through their hotkeys, e.g. in the add-friend field of the vanilla friends menu.
 
 ## 1.8.0
 
