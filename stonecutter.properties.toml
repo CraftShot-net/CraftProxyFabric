@@ -7,7 +7,7 @@ channel_tag = ""
 # Minecraft versions the next release publishes; empty releases every version.
 release_only = ["26.4"]
 # Platforms the next release leaves out ("modrinth", "curseforge"); empty publishes to all.
-release_skip = ["curseforge"]
+release_skip = ["modrinth"]
 description = "Host your Minecraft World to the public. Only the Host needs the Mod!"
 authors = ["Timeox2k"]
 contributors = []
