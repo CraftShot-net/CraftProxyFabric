@@ -17,8 +17,9 @@ import java.util.Map;
 /**
  * Friend status toasts: a friend came online, went offline or switched servers.
  *
- * <p>Online means online on CraftShot at all (website, this mod or the LabyMod addon), the same
- * status the sidebar shows. CraftShot pushes changes live ({@code presence.updated} over Reverb);
+ * <p>Online and offline mean Minecraft started and closed ({@code in_game}: a game client such as this
+ * mod or the LabyMod addon reports it). Members who are only on the website toast nobody, and joining
+ * or leaving a server is no online/offline. CraftShot pushes changes live ({@code presence.updated} over Reverb);
  * the first snapshot ({@code /api/v2/friends/presence}) only sets the starting point, so logging in
  * shows no toasts. While Reverb is down the snapshot is polled instead and compared the same way.
  * The server is only known when the friend shares it with us (CraftShot already leaves it out).
@@ -76,7 +77,7 @@ public final class FriendPresence {
         FriendManager.UserDto friend = manager.friendById(presence.user_id());
         if (friend == null) return;
 
-        boolean online = presence.is_online();
+        boolean online = presence.inGame();
         String server = online ? displayServer(presence.current_server()) : null;
 
         State previous;

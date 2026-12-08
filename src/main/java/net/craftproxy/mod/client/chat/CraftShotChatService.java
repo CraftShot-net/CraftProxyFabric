@@ -235,10 +235,12 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private void onPresenceEvent(JsonObject payload) {
         if (!payload.has("user_id") || !payload.has("is_online")) return;
         JsonElement server = payload.get("current_server");
+        JsonElement inGame = payload.get("in_game");
         FriendManager.FriendPresenceDto presence = new FriendManager.FriendPresenceDto(
                 payload.get("user_id").getAsInt(),
                 payload.get("is_online").getAsBoolean(),
-                server == null || server.isJsonNull() ? null : server.getAsString());
+                server == null || server.isJsonNull() ? null : server.getAsString(),
+                inGame == null || inGame.isJsonNull() ? null : inGame.getAsBoolean());
         for (Consumer<FriendManager.FriendPresenceDto> listener : presenceListeners) {
             try {
                 listener.accept(presence);

@@ -39,10 +39,16 @@ public class FriendManager {
     public record IngameStatusResponse(String username, boolean is_ingame_online, String last_seen,
                                        Boolean afk, String idle_since, String current_server) {}
     /**
-     * Online (website, mod or addon) and server of a friend as CraftShot shows them, from
-     * {@code /api/v2/friends/presence} or the live {@code presence.updated} event.
+     * Status of a friend as CraftShot shows it, from {@code /api/v2/friends/presence} or the live
+     * {@code presence.updated} event. {@code is_online} includes the website; {@code in_game}: Minecraft
+     * is running (this mod or the LabyMod addon), missing on older backends.
      */
-    public record FriendPresenceDto(int user_id, boolean is_online, String current_server) {}
+    public record FriendPresenceDto(int user_id, boolean is_online, String current_server, Boolean in_game) {
+        /** Whether Minecraft runs; older backends only know online at all. */
+        public boolean inGame() {
+            return in_game != null ? in_game : is_online;
+        }
+    }
     public record FriendPresencesResponse(List<FriendPresenceDto> presences) {}
 
     // --- Caches ---

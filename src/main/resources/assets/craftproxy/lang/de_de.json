@@ -268,7 +268,7 @@
   "screen.craftproxy.settings.option.world_invite_toasts": "Benachrichtigungen für Welt-Einladungen",
   "screen.craftproxy.settings.option.world_invite_toasts.description": "Zeigt eine Benachrichtigung, wenn dich ein Freund in seine Welt einlädt. Einladungen erscheinen weiterhin im Social-Menü.",
   "screen.craftproxy.settings.option.friend_status_toasts": "Freunde online und offline",
-  "screen.craftproxy.settings.option.friend_status_toasts.description": "Zeigt eine Benachrichtigung, wenn ein Freund online oder offline geht, egal ob im Spiel oder auf CraftShot.",
+  "screen.craftproxy.settings.option.friend_status_toasts.description": "Zeigt eine Benachrichtigung, wenn ein Freund Minecraft startet oder schließt.",
   "screen.craftproxy.settings.option.friend_server_toasts": "Freunde wechseln den Server",
   "screen.craftproxy.settings.option.friend_server_toasts.description": "Zeigt eine Benachrichtigung, wenn ein Freund einen Server betritt, sofern er ihn teilt.",
   "craftproxy.friend_status.toast.online": "ist jetzt online",
