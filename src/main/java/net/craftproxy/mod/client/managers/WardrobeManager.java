@@ -114,7 +114,9 @@ public class WardrobeManager {
                 notifyListeners();
                 return toggleDto;
             }
-            throw new RuntimeException("Failed to toggle cosmetic: " + res.status());
+            String body = res.body() == null ? "" : res.body();
+            if (body.length() > 500) body = body.substring(0, 500) + "...";
+            throw new RuntimeException("Failed to toggle cosmetic " + cosmeticId + ": HTTP " + res.status() + " " + body);
         });
     }
 
