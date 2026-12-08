@@ -5,7 +5,9 @@ group = "net.craftproxy.mod"
 version = "1.8.1"
 channel_tag = ""
 # Minecraft versions the next release publishes; empty releases every version.
-release_only = []
+release_only = ["26.4"]
+# Platforms the next release leaves out ("modrinth", "curseforge"); empty publishes to all.
+release_skip = ["curseforge"]
 description = "Host your Minecraft World to the public. Only the Host needs the Mod!"
 authors = ["Timeox2k"]
 contributors = []

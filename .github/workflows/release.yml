@@ -57,6 +57,7 @@ jobs:
 
       # [mod].release_only in stonecutter.properties.toml (e.g. ["26.4"]) limits the release to
       # those Minecraft versions; missing or empty releases every version.
+      # [mod].release_skip (e.g. ["curseforge"]) leaves out platforms: "modrinth", "curseforge".
       - name: Pick versions to release
         id: versions
         run: |
@@ -68,6 +69,18 @@ jobs:
 
           print(" ".join(mod.get("release_only", [])))
           ')
+          SKIP=$(python3 -c '
+          import tomllib
+
+          with open("stonecutter.properties.toml", "rb") as f:
+              mod = tomllib.load(f).get("mod", {})
+
+          print(" ".join(mod.get("release_skip", [])))
+          ')
+          for p in $SKIP; do
+            echo "Skipping platform: $p"
+            echo "PUB_SKIP_${p^^}=true" >> "$GITHUB_ENV"
+          done
           if [[ -z "$ONLY" ]]; then
             echo "Releasing every version."
             echo "build=buildAndCollect" >> "$GITHUB_OUTPUT"

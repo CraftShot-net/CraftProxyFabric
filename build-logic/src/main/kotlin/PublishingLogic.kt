@@ -96,8 +96,9 @@ fun Project.configureModPublishing(ctx: Context) {
 			}
 		}
 
-		modrinth(ctx, ctx.publishAdditionalVersions, mrStaging, modrinthAccessToken)
-		if (!mrStaging) curseforge(ctx, ctx.publishAdditionalVersions, curseforgeAccessToken)
+		// PUB_SKIP_* come from [mod].release_skip, e.g. while a platform does not list a new game version yet.
+		if (!envTrue("PUB_SKIP_MODRINTH")) modrinth(ctx, ctx.publishAdditionalVersions, mrStaging, modrinthAccessToken)
+		if (!mrStaging && !envTrue("PUB_SKIP_CURSEFORGE")) curseforge(ctx, ctx.publishAdditionalVersions, curseforgeAccessToken)
 	}
 }
 
