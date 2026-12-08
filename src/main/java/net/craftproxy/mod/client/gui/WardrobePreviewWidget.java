@@ -128,7 +128,10 @@ public class WardrobePreviewWidget extends AbstractWidget {
     }
     *///?}
 
-    //? if >=26.1 {
+    //? if >=26.4 {
+    /*@Override
+    protected void extractWidgetRenderState(final GuiGraphicsExtractor graphics) {
+    *///?} else if >=26.1 {
     @Override
     protected void extractWidgetRenderState(
             final GuiGraphicsExtractor graphics,
@@ -272,7 +275,7 @@ public class WardrobePreviewWidget extends AbstractWidget {
     *///?}
 
     private void rotate(double dx, double dy) {
-        this.rotationX = Mth.clamp(this.rotationX - (float) dy * 2.5F, -50.0F, 50.0F);
+        this.rotationX = Math.max(-50.0F, Math.min(50.0F, this.rotationX - (float) dy * 2.5F));
         this.rotationY = this.rotationY + (float) dx * 2.5F;
     }
 

@@ -191,7 +191,10 @@ public class MCTunnelClient implements ClientModInitializer {
         });
 
         // Call overlay (members, who speaks) on top of the game HUD
-        //? if >=26.1 {
+        //? if >=26.4 {
+        /*net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
+                graphics -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
+        *///?} else if >=26.1 {
         net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
                 (graphics, delta) -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
         //?} else if >=1.21.6 {
@@ -583,7 +586,7 @@ public class MCTunnelClient implements ClientModInitializer {
     private static int rightEdgeOfRow(Screen screen, int fromX, int top, int bottom) {
         int right = fromX;
         for (AbstractWidget widget : widgetsOf(screen)) {
-            if (!widget.visible || widget.getX() < fromX) continue;
+            if (!ClientCompat.isVisible(widget) || widget.getX() < fromX) continue;
             if (widget.getY() >= bottom || widget.getY() + widget.getHeight() <= top) continue;
             right = Math.max(right, widget.getX() + widget.getWidth());
         }

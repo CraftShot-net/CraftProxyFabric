@@ -48,7 +48,12 @@ public class LabeledButton extends Button {
         return Math.max(84, max + 10 + 8 + ICON_SIZE + 8);
     }
 
-    //? if >=26.1 {
+    //? if >=26.4 {
+    /*@Override
+    protected void extractContents(GuiGraphicsExtractor graphics) {
+        draw(new Gfx(graphics));
+    }
+    *///?} else if >=26.1 {
     @Override
     protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         draw(new Gfx(graphics));
@@ -67,7 +72,7 @@ public class LabeledButton extends Button {
 
     private void draw(Gfx g) {
         Font font = Minecraft.getInstance().font;
-        float t = hover.update(this.active && this.isHoveredOrFocused());
+        float t = hover.update(this.active && (this.isHovered() || this.isFocused()));
         int x = getX();
         int y = getY();
         int w = getWidth();

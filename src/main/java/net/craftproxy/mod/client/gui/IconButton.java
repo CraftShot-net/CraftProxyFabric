@@ -51,7 +51,12 @@ public class IconButton extends Button {
         return this;
     }
 
-    //? if >=26.1 {
+    //? if >=26.4 {
+    /*@Override
+    protected void extractContents(GuiGraphicsExtractor graphics) {
+        draw(new Gfx(graphics));
+    }
+    *///?} else if >=26.1 {
     @Override
     protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         draw(new Gfx(graphics));
@@ -69,7 +74,7 @@ public class IconButton extends Button {
     *///?}
 
     private void draw(Gfx graphics) {
-        float t = hover.update(this.active && this.isHoveredOrFocused());
+        float t = hover.update(this.active && (this.isHovered() || this.isFocused()));
         int x = getX();
         int y = getY();
         int w = getWidth();

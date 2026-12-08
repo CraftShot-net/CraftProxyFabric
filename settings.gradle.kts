@@ -24,6 +24,7 @@ stonecutter {
 			loaders.forEach { version("$version-$it", version).buildscript = "build.$it.gradle.kts" }
 
 		// Supported versions, picked from the most played Fabric modpack versions on Modrinth.
+		match("26.4", "fabric")
 		match("26.3", "fabric")
 		match("26.2", "fabric")
 		match("26.1.2", "fabric")

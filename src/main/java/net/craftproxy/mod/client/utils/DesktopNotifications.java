@@ -1,5 +1,6 @@
 package net.craftproxy.mod.client.utils;
 
+import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -70,7 +71,7 @@ public final class DesktopNotifications {
 
     private static void playSound() {
         Minecraft mc = Minecraft.getInstance();
-        mc.execute(() -> mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_PLING.value(), 1.5F, 0.6F)));
+        mc.execute(() -> ClientCompat.playUiSound(SoundEvents.NOTE_BLOCK_PLING, 1.5F, 0.6F));
     }
 
     /** One line, no control characters, bounded length. */

@@ -3,6 +3,7 @@ package net.craftproxy.mod.client.voice;
 import net.craftproxy.mod.client.chat.CallEvent;
 import net.craftproxy.mod.client.chat.ChatSendException;
 import net.craftproxy.mod.client.chat.ChatServices;
+import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.gui.ChatToast;
 import net.craftproxy.mod.client.utils.DesktopNotifications;
 import net.minecraft.client.Minecraft;
@@ -291,7 +292,7 @@ public final class Calls {
 
     private static void tone(float pitch, float volume) {
         try {
-            Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), pitch, volume));
+            ClientCompat.playUiSound(SoundEvents.NOTE_BLOCK_BELL, pitch, volume);
         } catch (Throwable ignored) {
         }
     }

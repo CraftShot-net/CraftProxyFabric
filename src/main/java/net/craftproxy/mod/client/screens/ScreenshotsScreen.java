@@ -609,7 +609,7 @@ public class ScreenshotsScreen extends UiScreen {
     protected void drawBackdrop(Gfx g, int mx, int my) {
         poll();
         hits.clear();
-        if (mode != Mode.GALLERY && captionField.box.visible) captionField.setVisible(false);
+        if (mode != Mode.GALLERY && ClientCompat.isVisible(captionField.box)) captionField.setVisible(false);
         if (mode == Mode.EDITOR && editor != null) {
             editor.draw(g, mx, my, this.width, this.height);
         } else if (mode == Mode.VIEWER && current() != null) {
@@ -631,7 +631,7 @@ public class ScreenshotsScreen extends UiScreen {
         int gw = ww - 20;
         int gh = wy + wh - 8 - gy;
         boolean selecting = selecting();
-        if (captionField.box.visible != selecting) captionField.setVisible(selecting);
+        if (ClientCompat.isVisible(captionField.box) != selecting) captionField.setVisible(selecting);
         if (selecting) {
             gh -= SELECTION_BAR_H;
             drawSelectionBar(g, gx, gy + gh + 4, gw, mx, my);

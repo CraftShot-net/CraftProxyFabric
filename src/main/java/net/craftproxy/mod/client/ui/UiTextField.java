@@ -1,5 +1,6 @@
 package net.craftproxy.mod.client.ui;
 
+import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.EditBox;
@@ -52,7 +53,7 @@ public class UiTextField {
     }
 
     public boolean contains(double mx, double my) {
-        return box.visible && UiRender.inside(mx, my, x, y, w, h);
+        return ClientCompat.isVisible(box) && UiRender.inside(mx, my, x, y, w, h);
     }
 
     public void setVisible(boolean visible) {
@@ -61,7 +62,7 @@ public class UiTextField {
     }
 
     public void draw(Gfx g, int mx, int my) {
-        if (!box.visible) return;
+        if (!ClientCompat.isVisible(box)) return;
         float f = focus.update(box.isFocused());
         boolean hovered = contains(mx, my);
         int border = Theme.mix(hovered ? Theme.BORDER_STRONG : Theme.BORDER, Theme.ACCENT, f);

@@ -239,7 +239,15 @@ public abstract class UiScreen extends Screen {
         UiRender.alpha = savedAlpha;
     }
 
-    //? if >=26.1 {
+    //? if >=26.4 {
+    /*@Override
+    public void extractRenderState(final GuiGraphicsExtractor graphics) {
+        Gfx gfx = new Gfx(graphics);
+        beginFrame(gfx, graphics.mouseX(), graphics.mouseY());
+        super.extractRenderState(graphics);
+        endFrame(gfx, graphics.mouseX(), graphics.mouseY());
+    }
+    *///?} else if >=26.1 {
     @Override
     public void extractRenderState(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final float delta) {
         Gfx gfx = new Gfx(graphics);

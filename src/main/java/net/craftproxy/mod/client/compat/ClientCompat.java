@@ -2,16 +2,20 @@ package net.craftproxy.mod.client.compat;
 
 import com.mojang.authlib.GameProfile;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.toasts.Toast;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.core.Holder;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvent;
 //? if >=26.2 {
 import net.minecraft.server.MinecraftServer;
 //?}
@@ -162,6 +166,33 @@ public final class ClientCompat {
         //?} else {
         /*return profile.getId();
         *///?}
+    }
+
+    /** Whether a vanilla widget is shown (the field became protected in 26.4). */
+    public static boolean isVisible(AbstractWidget widget) {
+        //? if >=26.4 {
+        /*return widget.isVisible();
+        *///?} else {
+        return widget.visible;
+        //?}
+    }
+
+    public static void setVisible(AbstractWidget widget, boolean visible) {
+        //? if >=26.4 {
+        /*widget.setVisible(visible);
+        *///?} else {
+        widget.visible = visible;
+        //?}
+    }
+
+    /** Plays a non-positional UI sound. Vanilla's default UI volume is 0.25. */
+    public static void playUiSound(Holder<SoundEvent> sound, float pitch, float volume) {
+        //? if >=26.4 {
+        /*SimpleSoundInstance instance = SimpleSoundInstance.forUI(sound, pitch, volume);
+        *///?} else {
+        SimpleSoundInstance instance = SimpleSoundInstance.forUI(sound.value(), pitch, volume);
+        //?}
+        Minecraft.getInstance().getSoundManager().play(instance);
     }
 
     public static String gameVersionName() {

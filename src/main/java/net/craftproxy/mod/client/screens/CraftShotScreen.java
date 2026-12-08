@@ -220,7 +220,7 @@ public class CraftShotScreen extends UiScreen {
                 .tooltip(() -> trs("compose.button"));
 
         model = new WardrobePreviewWidget(66, 104, this.minecraft.getEntityModels(), () -> modelSkin.get(), () -> modelCape.get());
-        model.visible = false;
+        ClientCompat.setVisible(model, false);
         this.addRenderableWidget(model);
 
         if (stack.isEmpty()) selectQuietly(Rail.FEED);
@@ -440,7 +440,7 @@ public class CraftShotScreen extends UiScreen {
 
     /** A text field has the keyboard: single-key shortcuts stay off. */
     boolean typing() {
-        return this.getFocused() instanceof net.minecraft.client.gui.components.EditBox box && box.isFocused() && box.visible;
+        return this.getFocused() instanceof net.minecraft.client.gui.components.EditBox box && box.isFocused() && ClientCompat.isVisible(box);
     }
 
     boolean isBusy(String key) {
@@ -670,7 +670,7 @@ public class CraftShotScreen extends UiScreen {
     void place(Gfx g, UiTextField field, int x, int y, int w, int h, int mx, int my) {
         field.setBounds(x, y, w, h);
         usedFields.add(field);
-        if (field.box.visible) field.draw(g, mx, my);
+        if (ClientCompat.isVisible(field.box)) field.draw(g, mx, my);
     }
 
     /** Shows the 3D player at this place for the current frame. */
@@ -699,9 +699,9 @@ public class CraftShotScreen extends UiScreen {
         }
         for (UiTextField field : fields) {
             boolean want = usedFields.contains(field);
-            if (field.box.visible != want) field.setVisible(want);
+            if (ClientCompat.isVisible(field.box) != want) field.setVisible(want);
         }
-        if (model != null) model.visible = modelUsed && viewer == null && prompt == null;
+        if (model != null) ClientCompat.setVisible(model, modelUsed && viewer == null && prompt == null);
     }
 
     // =====================================================================================
@@ -1408,10 +1408,10 @@ public class CraftShotScreen extends UiScreen {
             emojiPicker.close();
         }
         for (UiTextField field : fields) {
-            if (field.box.visible && field.box.isMouseOver(mx, my)) return false;
-            if (field.box.visible && clickField(field, mx, my)) return true;
+            if (ClientCompat.isVisible(field.box) && field.box.isMouseOver(mx, my)) return false;
+            if (ClientCompat.isVisible(field.box) && clickField(field, mx, my)) return true;
         }
-        if (model != null && model.visible && model.isMouseOver(mx, my)) return false;
+        if (model != null && ClientCompat.isVisible(model) && model.isMouseOver(mx, my)) return false;
         if (detail != null && detail.clicked(mx, my, button)) return true;
         CraftShotView view = top();
         if (view != null && view.clicked(mx, my, button)) return true;

@@ -1,5 +1,6 @@
 package net.craftproxy.mod.client.ui;
 
+import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -151,6 +152,6 @@ public class UiButton {
     }
 
     public static void playClick() {
-        Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        ClientCompat.playUiSound(SoundEvents.UI_BUTTON_CLICK, 1.0F, 0.25F);
     }
 }

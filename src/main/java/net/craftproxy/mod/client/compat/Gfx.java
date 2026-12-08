@@ -6,7 +6,9 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 //?} else {
 /*import net.minecraft.client.gui.GuiGraphics;
 *///?}
-//? if >=1.21.6 {
+//? if >=26.4 {
+/*import net.minecraft.client.gui.GuiPipeline;
+*///?} else if >=1.21.6 {
 import net.minecraft.client.renderer.RenderPipelines;
 //?} else {
 /*import com.mojang.blaze3d.systems.RenderSystem;
@@ -105,7 +107,9 @@ public final class Gfx {
      */
     public void blit(Identifier texture, int x, int y, float u, float v, int w, int h,
                      int regionW, int regionH, int texW, int texH) {
-        //? if >=1.21.6 {
+        //? if >=26.4 {
+        /*raw.blit(GuiPipeline.TEXTURED, texture, x, y, u, v, w, h, regionW, regionH, texW, texH);
+        *///?} else if >=1.21.6 {
         raw.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, u, v, w, h, regionW, regionH, texW, texH);
         //?} else {
         /*RenderSystem.enableBlend();

@@ -2,13 +2,13 @@ package net.craftproxy.mod.client.managers;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import net.craftproxy.mod.CraftProxy;
+import net.craftproxy.mod.client.compat.Textures;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.Endpoints;
 import net.craftproxy.mod.client.dto.CosmeticEntryDto;
 import net.craftproxy.mod.client.dto.CosmeticsBatchResponseDto;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -160,13 +160,8 @@ public class CapeManager {
 
             NativeImage image = NativeImage.read(response.body());
             Minecraft.getInstance().execute(() -> {
-                //? if >=1.21.5 {
-                DynamicTexture texture = new DynamicTexture(() -> "craftproxy_cape_" + cosmeticId, image);
-                //?} else {
-                /*DynamicTexture texture = new DynamicTexture(image);
-                *///?}
                 Identifier id = CraftProxy.id("cosmetic/" + cosmeticId);
-                Minecraft.getInstance().getTextureManager().register(id, texture);
+                Textures.register(id, image, "craftproxy_cape_" + cosmeticId);
                 LOADED_TEXTURES.put(cosmeticId, id);
             });
         } catch (Exception e) {

@@ -313,7 +313,7 @@ public class SocialScreen extends UiScreen {
         this.wh = Math.min(330, this.height - 16);
         this.wx = (this.width - ww) / 2;
         this.wy = (this.height - wh) / 2;
-        this.sideW = Mth.clamp(ww * 36 / 100, 130, 180);
+        this.sideW = Math.max(130, Math.min(180, ww * 36 / 100));
         this.headerBottom = wy + Theme.HEADER_HEIGHT;
 
         registerListeners();
@@ -2539,7 +2539,7 @@ public class SocialScreen extends UiScreen {
             return;
         }
         groupNameField.setVisible(groupView == GroupView.CREATE || (groupView == GroupView.MANAGE && isGroupOwner(group)));
-        groupSaveButton.visible = groupNameField.box.visible;
+        groupSaveButton.visible = ClientCompat.isVisible(groupNameField.box);
         groupCloseButton.visible = groupView != null;
 
         if (groupView != null) {
@@ -2766,7 +2766,7 @@ public class SocialScreen extends UiScreen {
 
         // Name
         int listTop = headerBottom + CHAT_HEADER_H + 6;
-        if (groupNameField.box.visible) {
+        if (ClientCompat.isVisible(groupNameField.box)) {
             groupSaveButton.setLabel(tr(groupView == GroupView.CREATE ? "group.create" : "group.save"));
             groupSaveButton.loading = groupBusy;
             groupNameField.draw(g, mx, my);
