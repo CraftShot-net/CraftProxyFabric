@@ -24,12 +24,12 @@ public final class InputActivity {
     /** Called every client tick. */
     public static void tick(Minecraft mc) {
         //? if >=26.4 {
-        /*double mouseX = mc.mouseHandler.getScaledXPos(mc.getWindow());
+        double mouseX = mc.mouseHandler.getScaledXPos(mc.getWindow());
         double mouseY = mc.mouseHandler.getScaledYPos(mc.getWindow());
-        *///?} else {
-        double mouseX = mc.mouseHandler.xpos();
+        //?} else {
+        /*double mouseX = mc.mouseHandler.xpos();
         double mouseY = mc.mouseHandler.ypos();
-        //?}
+        *///?}
         Object screen = ClientCompat.currentScreen();
         float yaw = mc.player != null ? mc.player.getYRot() : 0.0F;
         float pitch = mc.player != null ? mc.player.getXRot() : 0.0F;

@@ -8,8 +8,8 @@ import net.craftproxy.mod.client.ui.UiRender;
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 //?} else {
-/*import net.minecraft.client.gui.GuiGraphics;
-*///?}
+//import net.minecraft.client.gui.GuiGraphics;
+//?}
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.Button;
@@ -49,16 +49,16 @@ public class LabeledButton extends Button {
     }
 
     //? if >=26.4 {
-    /*@Override
+    @Override
     protected void extractContents(GuiGraphicsExtractor graphics) {
         draw(new Gfx(graphics));
     }
-    *///?} else if >=26.1 {
-    @Override
+    //?} else if >=26.1 {
+    /*@Override
     protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         draw(new Gfx(graphics));
     }
-    //?} else if >=1.21.9 {
+    *///?} else if >=1.21.9 {
     /*@Override
     protected void renderContents(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         draw(new Gfx(graphics));

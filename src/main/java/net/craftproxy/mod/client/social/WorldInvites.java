@@ -124,8 +124,8 @@ public final class WorldInvites {
         //? if >=1.20.2 {
         ServerData serverData = new ServerData(name, address, ServerData.Type.OTHER);
         //?} else {
-        /*ServerData serverData = new ServerData(name, address, false);
-        *///?}
+        //ServerData serverData = new ServerData(name, address, false);
+        //?}
 
         ConnectScreen.startConnecting(
                 new TitleScreen(),
@@ -136,8 +136,8 @@ public final class WorldInvites {
                 false,
                 null
                 //?} else {
-                /*false
-                *///?}
+                //false
+                //?}
         );
     }
 }

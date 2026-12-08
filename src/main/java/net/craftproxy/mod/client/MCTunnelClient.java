@@ -56,8 +56,8 @@ import net.minecraft.client.renderer.entity.player.AvatarRenderer;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 //?}
 //? if >=1.21.9 && <26.1 {
-/*import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityFeatureRendererRegistrationCallback;
-*///?}
+//import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityFeatureRendererRegistrationCallback;
+//?}
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -77,8 +77,8 @@ import net.minecraft.client.gui.screens.inventory.BookEditScreen;
 //? if >=1.21 {
 import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 //?} else {
-/*import net.minecraft.client.gui.screens.controls.KeyBindsScreen;
-*///?}
+//import net.minecraft.client.gui.screens.controls.KeyBindsScreen;
+//?}
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
@@ -107,13 +107,13 @@ public class MCTunnelClient implements ClientModInitializer {
     //? if >=1.21.9 {
     public static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(CraftProxy.id("keys"));
     //?} else {
-    /*public static final String CATEGORY = "key.category.craftproxy.keys";
-    *///?}
+    //public static final String CATEGORY = "key.category.craftproxy.keys";
+    //?}
     //? if >=26.3 {
     private static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYBOARD;
     //?} else {
-    /*private static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYSYM;
-    *///?}
+    //private static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYSYM;
+    //?}
     private static final KeyMapping openFriendsKey = registerKey(new KeyMapping("key.craftproxy.open_friends", KEYBOARD, InputConstants.KEY_I, CATEGORY));
     private static final KeyMapping openWardrobeKey = registerKey(new KeyMapping("key.craftproxy.open_wardrobe", KEYBOARD, InputConstants.KEY_H, CATEGORY));
     private static final KeyMapping openSettingsKey = registerKey(new KeyMapping("key.craftproxy.open_settings", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
@@ -136,8 +136,8 @@ public class MCTunnelClient implements ClientModInitializer {
         //? if >=26.1 {
         return KeyMappingHelper.registerKeyMapping(key);
         //?} else {
-        /*return KeyBindingHelper.registerKeyBinding(key);
-        *///?}
+        //return KeyBindingHelper.registerKeyBinding(key);
+        //?}
     }
 
     @Override
@@ -192,12 +192,12 @@ public class MCTunnelClient implements ClientModInitializer {
 
         // Call overlay (members, who speaks) on top of the game HUD
         //? if >=26.4 {
-        /*net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
-                graphics -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
-        *///?} else if >=26.1 {
         net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
+                graphics -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
+        //?} else if >=26.1 {
+        /*net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
                 (graphics, delta) -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
-        //?} else if >=1.21.6 {
+        *///?} else if >=1.21.6 {
         /*net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
                 (graphics, delta) -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
         *///?} else {
@@ -291,8 +291,8 @@ public class MCTunnelClient implements ClientModInitializer {
         //? if >=26.1 {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommands.literal("host").executes(ctx -> {
         //?} else {
-        /*ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommandManager.literal("host").executes(ctx -> {
-        *///?}
+        //ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommandManager.literal("host").executes(ctx -> {
+        //?}
 
 
             if (mc.getSingleplayerServer() == null) {
@@ -336,8 +336,8 @@ public class MCTunnelClient implements ClientModInitializer {
         //? if >=26.1 {
         LivingEntityRenderLayerRegistrationCallback.EVENT.register((entityType, entityRenderer, registrationHelper, context) -> {
         //?} else if >=1.21.9 {
-        /*LivingEntityFeatureRendererRegistrationCallback.EVENT.register((entityType, entityRenderer, registrationHelper, context) -> {
-        *///?}
+        //LivingEntityFeatureRendererRegistrationCallback.EVENT.register((entityType, entityRenderer, registrationHelper, context) -> {
+        //?}
         //? if >=1.21.9 {
             if (entityRenderer instanceof AvatarRenderer<?> avatarRenderer) {
                 registrationHelper.register(new CustomCapeLayer(avatarRenderer, context.getModelSet(), context.getEquipmentAssets()));
@@ -488,8 +488,8 @@ public class MCTunnelClient implements ClientModInitializer {
         //? if >=26.1 {
         return Screens.getWidgets(screen);
         //?} else {
-        /*return Screens.getButtons(screen);
-        *///?}
+        //return Screens.getButtons(screen);
+        //?}
     }
 
     private static Optional<AbstractWidget> findButtonByText(Screen screen, String text) {
@@ -541,8 +541,8 @@ public class MCTunnelClient implements ClientModInitializer {
         //? if >=1.20.5 {
         Button.OnPress open = ConfirmLinkScreen.confirmLink(screen, URI.create(DISCORD_URL), false);
         //?} else {
-        /*Button.OnPress open = ConfirmLinkScreen.confirmLink(DISCORD_URL, screen, false);
-        *///?}
+        //Button.OnPress open = ConfirmLinkScreen.confirmLink(DISCORD_URL, screen, false);
+        //?}
         return new MenuEntry(tr("open_discord_button"), DISCORD_ICON, null, open, false, () -> 0);
     }
 

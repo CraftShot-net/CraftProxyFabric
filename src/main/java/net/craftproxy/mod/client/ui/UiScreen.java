@@ -10,8 +10,8 @@ import net.minecraft.network.chat.Component;
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 //?} else {
-/*import net.minecraft.client.gui.GuiGraphics;
-*///?}
+//import net.minecraft.client.gui.GuiGraphics;
+//?}
 //? if >=1.21.9 {
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -240,22 +240,22 @@ public abstract class UiScreen extends Screen {
     }
 
     //? if >=26.4 {
-    /*@Override
+    @Override
     public void extractRenderState(final GuiGraphicsExtractor graphics) {
         Gfx gfx = new Gfx(graphics);
         beginFrame(gfx, graphics.mouseX(), graphics.mouseY());
         super.extractRenderState(graphics);
         endFrame(gfx, graphics.mouseX(), graphics.mouseY());
     }
-    *///?} else if >=26.1 {
-    @Override
+    //?} else if >=26.1 {
+    /*@Override
     public void extractRenderState(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final float delta) {
         Gfx gfx = new Gfx(graphics);
         beginFrame(gfx, mouseX, mouseY);
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         endFrame(gfx, mouseX, mouseY);
     }
-    //?} else if >=1.21.6 {
+    *///?} else if >=1.21.6 {
     /*@Override
     public void render(final GuiGraphics graphics, final int mouseX, final int mouseY, final float delta) {
         Gfx gfx = new Gfx(graphics);

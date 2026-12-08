@@ -3,10 +3,10 @@ package net.craftproxy.mod.client.compat;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 //? if >=26.4 {
-/*import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
 import net.minecraft.client.renderer.texture.TextureResources;
-*///?} else {
-import net.minecraft.client.renderer.texture.DynamicTexture;
+//?} else {
+//import net.minecraft.client.renderer.texture.DynamicTexture;
 //?}
 import net.minecraft.resources.Identifier;
 
@@ -20,16 +20,16 @@ public final class Textures {
     /** Uploads {@code image} and registers it under {@code id}; the texture owns the image afterwards. */
     public static void register(Identifier id, NativeImage image, String debugName) {
         //? if >=26.4 {
-        /*// The GPU texture is a copy, so the image is not needed afterwards (like vanilla skins).
+        // The GPU texture is a copy, so the image is not needed afterwards (like vanilla skins).
         TextureResources texture;
         try (image) {
             texture = TextureResources.from2dImage(() -> debugName, image);
         }
         Minecraft.getInstance().getTextureManager().registerProvider(id, new ExternalTextureProvider(texture));
-        *///?} else if >=1.21.5 {
-        DynamicTexture texture = new DynamicTexture(() -> debugName, image);
+        //?} else if >=1.21.5 {
+        /*DynamicTexture texture = new DynamicTexture(() -> debugName, image);
         Minecraft.getInstance().getTextureManager().register(id, texture);
-        //?} else {
+        *///?} else {
         /*DynamicTexture texture = new DynamicTexture(image);
         Minecraft.getInstance().getTextureManager().register(id, texture);
         *///?}
@@ -50,8 +50,8 @@ public final class Textures {
                 //? if >=1.21.3 {
                 image.setPixelABGR(x, y, abgr);
                 //?} else {
-                /*image.setPixelRGBA(x, y, abgr);
-                *///?}
+                //image.setPixelRGBA(x, y, abgr);
+                //?}
             }
         }
         return image;

@@ -54,8 +54,8 @@ public class CustomCapeLayer extends RenderLayer<AvatarRenderState, PlayerModel>
                 //? if >=26.3 {
                 state.outlineColor);
                 //?} else {
-                /*state.outlineColor, null);
-                *///?}
+                //state.outlineColor, null);
+                //?}
         poseStack.popPose();
     }
 }

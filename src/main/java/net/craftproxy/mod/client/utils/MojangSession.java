@@ -30,10 +30,10 @@ public final class MojangSession {
             //? if >=1.21.11 {
             mc.services().sessionService().joinServer(mc.getUser().getProfileId(), accessToken, serverId);
             //?} else if >=1.20.2 {
-            /*mc.getMinecraftSessionService().joinServer(mc.getUser().getProfileId(), accessToken, serverId);
-            *///?} else {
-            /*mc.getMinecraftSessionService().joinServer(mc.getUser().getGameProfile(), accessToken, serverId);
-            *///?}
+            //mc.getMinecraftSessionService().joinServer(mc.getUser().getProfileId(), accessToken, serverId);
+            //?} else {
+            //mc.getMinecraftSessionService().joinServer(mc.getUser().getGameProfile(), accessToken, serverId);
+            //?}
             return true;
         } catch (AuthenticationException e) {
             System.err.println("[CraftProxy] Mojang join for server id " + serverId + " failed: " + e.getMessage());

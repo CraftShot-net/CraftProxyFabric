@@ -20,8 +20,8 @@ import net.minecraft.util.Mth;
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 //?} else {
-/*import net.minecraft.client.gui.GuiGraphics;
-*///?}
+//import net.minecraft.client.gui.GuiGraphics;
+//?}
 //? if >=1.21.9 {
 import net.minecraft.client.input.MouseButtonEvent;
 //?}
@@ -129,17 +129,17 @@ public class WardrobePreviewWidget extends AbstractWidget {
     *///?}
 
     //? if >=26.4 {
-    /*@Override
-    protected void extractWidgetRenderState(final GuiGraphicsExtractor graphics) {
-    *///?} else if >=26.1 {
     @Override
+    protected void extractWidgetRenderState(final GuiGraphicsExtractor graphics) {
+    //?} else if >=26.1 {
+    /*@Override
     protected void extractWidgetRenderState(
             final GuiGraphicsExtractor graphics,
             final int mouseX,
             final int mouseY,
             final float delta
     ) {
-    //?} else {
+    *///?} else {
     /*@Override
     protected void renderWidget(
             final GuiGraphics graphics,
@@ -156,10 +156,10 @@ public class WardrobePreviewWidget extends AbstractWidget {
         //? if >=26.2 {
         Model.Simple playerModel = skin.slim() ? this.slimModel : this.wideModel;
         //?} else if >=1.21.9 {
-        /*PlayerModel playerModel = skin.slim() ? this.slimModel : this.wideModel;
-        *///?} else {
-        /*PlayerModel<?> playerModel = skin.slim() ? this.slimModel : this.wideModel;
-        *///?}
+        //PlayerModel playerModel = skin.slim() ? this.slimModel : this.wideModel;
+        //?} else {
+        //PlayerModel<?> playerModel = skin.slim() ? this.slimModel : this.wideModel;
+        //?}
 
         // Determine depth order:
         // In GuiSkinRenderer: Axis.YP.rotationDegrees(-rotationY).

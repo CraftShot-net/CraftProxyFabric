@@ -41,8 +41,8 @@ public abstract class OwnNameTagMixin {
         //? if >=26.2 {
         if (mc.gui.hud.isHidden()) return false;
         //?} else {
-        /*if (mc.options.hideGui) return false;
-        *///?}
+        //if (mc.options.hideGui) return false;
+        //?}
         if (entity.isInvisibleTo(mc.player) || entity.isVehicle()) return false;
 
         Team team = entity.getTeam();

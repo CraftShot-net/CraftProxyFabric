@@ -16,7 +16,7 @@ public class CraftProxy implements ModInitializer {
 		//? if >=1.21 {
 		return Identifier.fromNamespaceAndPath(MOD_ID, path);
 		//?} else {
-		/*return new Identifier(MOD_ID, path);
-		*///?}
+		//return new Identifier(MOD_ID, path);
+		//?}
 	}
 }

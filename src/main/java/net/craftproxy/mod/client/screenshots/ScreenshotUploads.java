@@ -33,8 +33,8 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 //? if >=26.1 {
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 //?} else {
-/*import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
-*///?}
+//import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+//?}
 
 import java.io.File;
 import java.io.IOException;

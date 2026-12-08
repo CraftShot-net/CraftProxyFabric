@@ -4,15 +4,15 @@ import net.minecraft.client.gui.Font;
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 //?} else {
-/*import net.minecraft.client.gui.GuiGraphics;
-*///?}
+//import net.minecraft.client.gui.GuiGraphics;
+//?}
 //? if >=26.4 {
-/*import net.minecraft.client.gui.GuiPipeline;
-*///?} else if >=1.21.6 {
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
+//?} else if >=1.21.6 {
+//import net.minecraft.client.renderer.RenderPipelines;
 //?} else {
-/*import com.mojang.blaze3d.systems.RenderSystem;
-*///?}
+//import com.mojang.blaze3d.systems.RenderSystem;
+//?}
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
@@ -44,16 +44,16 @@ public final class Gfx {
         //? if >=26.1 {
         raw.horizontalLine(x0, x1, y, color);
         //?} else {
-        /*raw.hLine(x0, x1, y, color);
-        *///?}
+        //raw.hLine(x0, x1, y, color);
+        //?}
     }
 
     public void text(Font font, String text, int x, int y, int color) {
         //? if >=26.1 {
         raw.text(font, text, x, y, color);
         //?} else {
-        /*raw.drawString(font, text, x, y, color);
-        *///?}
+        //raw.drawString(font, text, x, y, color);
+        //?}
     }
 
     /** Draws text with or without the vanilla drop shadow. */
@@ -61,24 +61,24 @@ public final class Gfx {
         //? if >=26.1 {
         raw.text(font, text, x, y, color, shadow);
         //?} else {
-        /*raw.drawString(font, text, x, y, color, shadow);
-        *///?}
+        //raw.drawString(font, text, x, y, color, shadow);
+        //?}
     }
 
     public void text(Font font, FormattedCharSequence text, int x, int y, int color, boolean shadow) {
         //? if >=26.1 {
         raw.text(font, text, x, y, color, shadow);
         //?} else {
-        /*raw.drawString(font, text, x, y, color, shadow);
-        *///?}
+        //raw.drawString(font, text, x, y, color, shadow);
+        //?}
     }
 
     public void text(Font font, Component text, int x, int y, int color, boolean shadow) {
         //? if >=26.1 {
         raw.text(font, text, x, y, color, shadow);
         //?} else {
-        /*raw.drawString(font, text, x, y, color, shadow);
-        *///?}
+        //raw.drawString(font, text, x, y, color, shadow);
+        //?}
     }
 
     public void fillGradient(int x0, int y0, int x1, int y1, int colorTop, int colorBottom) {
@@ -89,8 +89,8 @@ public final class Gfx {
         //? if >=26.1 {
         raw.centeredText(font, text, x, y, color);
         //?} else {
-        /*raw.drawCenteredString(font, text, x, y, color);
-        *///?}
+        //raw.drawCenteredString(font, text, x, y, color);
+        //?}
     }
 
     public void enableScissor(int x0, int y0, int x1, int y1) {
@@ -108,9 +108,9 @@ public final class Gfx {
     public void blit(Identifier texture, int x, int y, float u, float v, int w, int h,
                      int regionW, int regionH, int texW, int texH) {
         //? if >=26.4 {
-        /*raw.blit(GuiPipeline.TEXTURED, texture, x, y, u, v, w, h, regionW, regionH, texW, texH);
-        *///?} else if >=1.21.6 {
-        raw.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, u, v, w, h, regionW, regionH, texW, texH);
+        raw.blit(GuiPipeline.TEXTURED, texture, x, y, u, v, w, h, regionW, regionH, texW, texH);
+        //?} else if >=1.21.6 {
+        //raw.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, u, v, w, h, regionW, regionH, texW, texH);
         //?} else {
         /*RenderSystem.enableBlend();
         raw.blit(texture, x, y, w, h, u, v, regionW, regionH, texW, texH);

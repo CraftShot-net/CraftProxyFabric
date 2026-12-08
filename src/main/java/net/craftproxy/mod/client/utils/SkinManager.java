@@ -19,8 +19,8 @@ import com.mojang.authlib.properties.PropertyMap;
 import net.minecraft.world.entity.player.PlayerModelType;
 import net.minecraft.world.entity.player.PlayerSkin;
 //?} else if >=1.20.2 {
-/*import net.minecraft.client.resources.PlayerSkin;
-*///?} else {
+//import net.minecraft.client.resources.PlayerSkin;
+//?} else {
 /*import com.mojang.authlib.minecraft.MinecraftProfileTexture;
 import net.minecraft.resources.Identifier;
 *///?}
@@ -184,8 +184,8 @@ public class SkinManager {
             //? if >=1.20.2 {
             return of(mc.player.getSkin());
             //?} else {
-            /*return new SkinData(mc.player.getSkinTextureLocation(), "slim".equals(mc.player.getModelName()));
-            *///?}
+            //return new SkinData(mc.player.getSkinTextureLocation(), "slim".equals(mc.player.getModelName()));
+            //?}
         }
         return defaultFor(mc.getUser().getProfileId());
     }
@@ -194,8 +194,8 @@ public class SkinManager {
         //? if >=1.20.2 {
         return of(DefaultPlayerSkin.get(uuid));
         //?} else {
-        /*return new SkinData(DefaultPlayerSkin.getDefaultSkin(uuid), "slim".equals(DefaultPlayerSkin.getSkinModelName(uuid)));
-        *///?}
+        //return new SkinData(DefaultPlayerSkin.getDefaultSkin(uuid), "slim".equals(DefaultPlayerSkin.getSkinModelName(uuid)));
+        //?}
     }
 
     //? if >=1.21.9 {
@@ -231,24 +231,24 @@ public class SkinManager {
         //? if >=1.21.9 {
         return profile.id();
         //?} else {
-        /*return profile.getId();
-        *///?}
+        //return profile.getId();
+        //?}
     }
 
     private static String profileName(GameProfile profile) {
         //? if >=1.21.9 {
         return profile.name();
         //?} else {
-        /*return profile.getName();
-        *///?}
+        //return profile.getName();
+        //?}
     }
 
     private static Property texturesOf(GameProfile profile) {
         //? if >=1.21.9 {
         Collection<Property> values = profile.properties().get("textures");
         //?} else {
-        /*Collection<Property> values = profile.getProperties().get("textures");
-        *///?}
+        //Collection<Property> values = profile.getProperties().get("textures");
+        //?}
         return values.isEmpty() ? null : values.iterator().next();
     }
 
@@ -256,16 +256,16 @@ public class SkinManager {
         //? if >=1.20.2 {
         return property.value();
         //?} else {
-        /*return property.getValue();
-        *///?}
+        //return property.getValue();
+        //?}
     }
 
     private static String propertySignature(Property property) {
         //? if >=1.20.2 {
         return property.signature();
         //?} else {
-        /*return property.getSignature();
-        *///?}
+        //return property.getSignature();
+        //?}
     }
 
     private static GameProfile profileWithTextures(UUID uuid, String name, String value, String signature) {

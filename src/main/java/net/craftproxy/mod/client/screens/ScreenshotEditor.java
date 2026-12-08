@@ -19,8 +19,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 //? if <1.21.9 {
-/*import net.minecraft.client.gui.screens.Screen;
-*///?}
+//import net.minecraft.client.gui.screens.Screen;
+//?}
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -552,8 +552,8 @@ final class ScreenshotEditor {
         //? if >=1.21.9 {
         return Minecraft.getInstance().hasControlDown();
         //?} else {
-        /*return Screen.hasControlDown();
-        *///?}
+        //return Screen.hasControlDown();
+        //?}
     }
 
     boolean key(int key) {

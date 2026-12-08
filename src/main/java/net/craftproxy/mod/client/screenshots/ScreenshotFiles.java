@@ -89,10 +89,10 @@ public final class ScreenshotFiles {
         //? if >=26.3 {
         com.mojang.blaze3d.Blaze3D.openPath(dir);
         //?} else if >=1.21.11 {
-        /*net.minecraft.util.Util.getPlatform().openFile(dir.toFile());
-        *///?} else {
-        /*net.minecraft.Util.getPlatform().openFile(dir.toFile());
-        *///?}
+        //net.minecraft.util.Util.getPlatform().openFile(dir.toFile());
+        //?} else {
+        //net.minecraft.Util.getPlatform().openFile(dir.toFile());
+        //?}
     }
 
     // --- Formatting ---

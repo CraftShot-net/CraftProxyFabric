@@ -36,34 +36,34 @@ public final class ClientCompat {
         //? if >=1.21 {
         return Identifier.fromNamespaceAndPath(namespace, path);
         //?} else {
-        /*return new Identifier(namespace, path);
-        *///?}
+        //return new Identifier(namespace, path);
+        //?}
     }
 
     public static Screen currentScreen() {
         //? if >=26.2 {
         return Minecraft.getInstance().gui.screen();
         //?} else {
-        /*return Minecraft.getInstance().screen;
-        *///?}
+        //return Minecraft.getInstance().screen;
+        //?}
     }
 
     public static void setScreen(Screen screen) {
         //? if >=26.2 {
         Minecraft.getInstance().gui.setScreen(screen);
         //?} else {
-        /*Minecraft.getInstance().setScreen(screen);
-        *///?}
+        //Minecraft.getInstance().setScreen(screen);
+        //?}
     }
 
     public static void addToast(Toast toast) {
         //? if >=26.2 {
         Minecraft.getInstance().gui.toastManager().addToast(toast);
         //?} else if >=1.21.2 {
-        /*Minecraft.getInstance().getToastManager().addToast(toast);
-        *///?} else {
-        /*Minecraft.getInstance().getToasts().addToast(toast);
-        *///?}
+        //Minecraft.getInstance().getToastManager().addToast(toast);
+        //?} else {
+        //Minecraft.getInstance().getToasts().addToast(toast);
+        //?}
     }
 
     /** Opens the integrated server to LAN on {@link #LAN_PORT}, keeping the world's default game mode. */
@@ -71,10 +71,10 @@ public final class ClientCompat {
         //? if >=26.3 {
         server.publishServer(MinecraftServer.MultiplayerScope.LAN, false, LAN_PORT);
         //?} else if >=26.2 {
-        /*server.publishServer(MinecraftServer.MultiplayerScope.LAN, server.getDefaultGameType(), false, LAN_PORT);
-        *///?} else {
-        /*server.publishServer(server.getDefaultGameType(), false, LAN_PORT);
-        *///?}
+        //server.publishServer(MinecraftServer.MultiplayerScope.LAN, server.getDefaultGameType(), false, LAN_PORT);
+        //?} else {
+        //server.publishServer(server.getDefaultGameType(), false, LAN_PORT);
+        //?}
     }
 
     /** Shows a message in the local player's chat. */
@@ -84,8 +84,8 @@ public final class ClientCompat {
         //? if >=26.1 {
         player.sendSystemMessage(message);
         //?} else {
-        /*player.displayClientMessage(message, false);
-        *///?}
+        //player.displayClientMessage(message, false);
+        //?}
     }
 
     /** Shows a short message above the hotbar (action bar). */
@@ -95,8 +95,8 @@ public final class ClientCompat {
         //? if >=26.1 {
         player.sendOverlayMessage(message);
         //?} else {
-        /*player.displayClientMessage(message, true);
-        *///?}
+        //player.displayClientMessage(message, true);
+        //?}
     }
 
     /** Leaves the current level the same way on every version. */
@@ -105,8 +105,8 @@ public final class ClientCompat {
         //? if >=1.21.6 {
         mc.level.disconnect(Component.empty());
         //?} else {
-        /*mc.level.disconnect();
-        *///?}
+        //mc.level.disconnect();
+        //?}
     }
 
     /** Style that copies {@code text} to the clipboard on click and shows {@code hover} as tooltip. */
@@ -136,10 +136,10 @@ public final class ClientCompat {
         //? if >=26.3 {
         com.mojang.blaze3d.Blaze3D.openUri(uri);
         //?} else if >=1.21.11 {
-        /*net.minecraft.util.Util.getPlatform().openUri(uri);
-        *///?} else {
-        /*net.minecraft.Util.getPlatform().openUri(uri);
-        *///?}
+        //net.minecraft.util.Util.getPlatform().openUri(uri);
+        //?} else {
+        //net.minecraft.Util.getPlatform().openUri(uri);
+        //?}
     }
 
     /** Asks the player to confirm, then opens {@code url} in the browser; returns to {@code parent} afterwards. */
@@ -147,8 +147,8 @@ public final class ClientCompat {
         //? if >=1.20.5 {
         ConfirmLinkScreen.confirmLinkNow(parent, URI.create(url));
         //?} else {
-        /*ConfirmLinkScreen.confirmLinkNow(url, parent, false);
-        *///?}
+        //ConfirmLinkScreen.confirmLinkNow(url, parent, false);
+        //?}
     }
 
     /** Style drawn with the font {@code font} (a {@code assets/<ns>/font/<path>.json}). */
@@ -156,41 +156,41 @@ public final class ClientCompat {
         //? if >=1.21.9 {
         return style.withFont(new net.minecraft.network.chat.FontDescription.Resource(font));
         //?} else {
-        /*return style.withFont(font);
-        *///?}
+        //return style.withFont(font);
+        //?}
     }
 
     public static UUID profileId(GameProfile profile) {
         //? if >=1.21.9 {
         return profile.id();
         //?} else {
-        /*return profile.getId();
-        *///?}
+        //return profile.getId();
+        //?}
     }
 
     /** Whether a vanilla widget is shown (the field became protected in 26.4). */
     public static boolean isVisible(AbstractWidget widget) {
         //? if >=26.4 {
-        /*return widget.isVisible();
-        *///?} else {
-        return widget.visible;
+        return widget.isVisible();
+        //?} else {
+        //return widget.visible;
         //?}
     }
 
     public static void setVisible(AbstractWidget widget, boolean visible) {
         //? if >=26.4 {
-        /*widget.setVisible(visible);
-        *///?} else {
-        widget.visible = visible;
+        widget.setVisible(visible);
+        //?} else {
+        //widget.visible = visible;
         //?}
     }
 
     /** Plays a non-positional UI sound. Vanilla's default UI volume is 0.25. */
     public static void playUiSound(Holder<SoundEvent> sound, float pitch, float volume) {
         //? if >=26.4 {
-        /*SimpleSoundInstance instance = SimpleSoundInstance.forUI(sound, pitch, volume);
-        *///?} else {
-        SimpleSoundInstance instance = SimpleSoundInstance.forUI(sound.value(), pitch, volume);
+        SimpleSoundInstance instance = SimpleSoundInstance.forUI(sound, pitch, volume);
+        //?} else {
+        //SimpleSoundInstance instance = SimpleSoundInstance.forUI(sound.value(), pitch, volume);
         //?}
         Minecraft.getInstance().getSoundManager().play(instance);
     }
@@ -199,7 +199,7 @@ public final class ClientCompat {
         //? if >=1.21.6 {
         return net.minecraft.SharedConstants.getCurrentVersion().name();
         //?} else {
-        /*return net.minecraft.SharedConstants.getCurrentVersion().getName();
-        *///?}
+        //return net.minecraft.SharedConstants.getCurrentVersion().getName();
+        //?}
     }
 }
