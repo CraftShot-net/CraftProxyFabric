@@ -66,6 +66,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineEditBox;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
@@ -473,8 +474,13 @@ public class MCTunnelClient implements ClientModInitializer {
 
     private static boolean isTyping(Screen screen) {
         if (screen instanceof AbstractSignEditScreen || screen instanceof BookEditScreen || screen instanceof KeyBindsScreen) return true;
-        for (GuiEventListener child : screen.children()) {
-            if ((child instanceof EditBox || child instanceof MultiLineEditBox) && child.isFocused()) return true;
+        // Follow the focus down: text fields often sit inside tabs or container widgets
+        // (e.g. the add-friend field in vanilla's friends overlay), not directly in the screen.
+        GuiEventListener focused = screen.getFocused();
+        for (int depth = 0; focused != null && depth < 16; depth++) {
+            if (focused instanceof EditBox || focused instanceof MultiLineEditBox) return focused.isFocused();
+            if (!(focused instanceof ContainerEventHandler container)) break;
+            focused = container.getFocused();
         }
         return false;
     }
