@@ -55,6 +55,29 @@ jobs:
           fi
           echo "✓ Tag matches version."
 
+      # [mod].release_only in stonecutter.properties.toml (e.g. ["26.4"]) limits the release to
+      # those Minecraft versions; missing or empty releases every version.
+      - name: Pick versions to release
+        id: versions
+        run: |
+          ONLY=$(python3 -c '
+          import tomllib
+
+          with open("stonecutter.properties.toml", "rb") as f:
+              mod = tomllib.load(f).get("mod", {})
+
+          print(" ".join(mod.get("release_only", [])))
+          ')
+          if [[ -z "$ONLY" ]]; then
+            echo "Releasing every version."
+            echo "build=buildAndCollect" >> "$GITHUB_OUTPUT"
+            echo "publish=publishMods" >> "$GITHUB_OUTPUT"
+          else
+            echo "Releasing only: $ONLY"
+            echo "build=$(for v in $ONLY; do printf ':%s-fabric:buildAndCollect ' "$v"; done)" >> "$GITHUB_OUTPUT"
+            echo "publish=$(for v in $ONLY; do printf 'publish%s ' "$v"; done)" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Prepare git-cliff
         run: |
           REPO_URL="https://github.com/${{ github.repository }}"
@@ -78,7 +101,7 @@ jobs:
       # Build every version first: publishMods runs in parallel and would otherwise upload the
       # versions that finished before another one fails, leaving a half-published release.
       - name: Build all versions
-        run: ./gradlew buildAndCollect --no-daemon --stacktrace --console=plain
+        run: ./gradlew ${{ steps.versions.outputs.build }} --no-daemon --stacktrace --console=plain
 
       - name: Build and publish
         env:
@@ -99,4 +122,4 @@ jobs:
           PUB_SIGNING_PASSWORD: ${{ secrets.PUB_SIGNING_PASSWORD }}
           PUB_MAVEN_CENTRAL_USERNAME: ${{ secrets.PUB_MAVEN_CENTRAL_USERNAME }}
           PUB_MAVEN_CENTRAL_PASSWORD: ${{ secrets.PUB_MAVEN_CENTRAL_PASSWORD }}
-        run: ./gradlew publishMods --no-daemon --stacktrace --console=plain
+        run: ./gradlew ${{ steps.versions.outputs.publish }} --no-daemon --stacktrace --console=plain

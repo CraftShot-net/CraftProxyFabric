@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.1
+
+- Minecraft 26.4 support. This release is only published for 26.4; the other versions stay on 1.8.0.
+
 ## 1.8.0
 
 - Voice calls with friends and groups, right from the chat: no push to talk, your microphone sends when you speak. A call bar in the chat and an overlay in game show who is in the call and who is speaking, with their skin heads. Calls are end to end encrypted.

@@ -2,8 +2,10 @@
 id = "craftproxy"
 name = "CraftProxy"
 group = "net.craftproxy.mod"
-version = "1.8.0"
+version = "1.8.1"
 channel_tag = ""
+# Minecraft versions the next release publishes; empty releases every version.
+release_only = ["26.4"]
 description = "Host your Minecraft World to the public. Only the Host needs the Mod!"
 authors = ["Timeox2k"]
 contributors = []
