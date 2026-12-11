@@ -2,7 +2,7 @@
 id = "craftproxy"
 name = "CraftProxy"
 group = "net.craftproxy.mod"
-version = "1.8.1"
+version = "1.9.0"
 channel_tag = ""
 # Minecraft versions the next release publishes; empty releases every version.
 release_only = []

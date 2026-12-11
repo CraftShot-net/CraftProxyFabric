@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.0
+
+- Chat: collapse the sidebar to a narrow rail of chat avatars with unread counts, so the chat gets more room.
+- Message search: Ctrl+F or the magnifier searches the open chat, with highlighted matches you can step through. The sidebar search also finds messages in all your chats. Scrolling up now loads older messages.
+- Call log: calls leave a line in their chat (missed, declined, ended with the length). Missed calls show a toast.
+- Toasts when friends start or close Minecraft, or switch servers.
+- Screenshot editor: new tools for highlighter, arrows, text, shapes (rectangle, ellipse, triangle, star) and censoring (pixelate, blur, black out). Shapes, arrows and text stay editable until you save.
+- Settings: a search bar that finds every setting by name or description.
+- Fixed: tooltips from the chat no longer show on top of the emoji picker.
+
 ## 1.8.1
 
 - Minecraft 26.4 support.
