@@ -899,6 +899,11 @@ public class CraftShotScreen extends UiScreen {
     }
 
     @Override
+    protected boolean foregroundContains(double mouseX, double mouseY) {
+        return emojiPicker.contains(mouseX, mouseY);
+    }
+
+    @Override
     protected void drawOverlay(Gfx g, int mouseX, int mouseY) {
         if (viewer != null) viewer.draw(g, mouseX, mouseY, this.width, this.height);
     }

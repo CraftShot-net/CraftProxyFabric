@@ -65,6 +65,11 @@ public abstract class UiScreen extends Screen {
     protected void drawForeground(Gfx g, int mouseX, int mouseY) {
     }
 
+    /** Whether a panel drawn in {@link #drawForeground} covers this point, hiding the hover below it. */
+    protected boolean foregroundContains(double mouseX, double mouseY) {
+        return false;
+    }
+
     protected boolean onMouseClicked(double mouseX, double mouseY, int button) {
         return false;
     }
@@ -190,8 +195,10 @@ public abstract class UiScreen extends Screen {
         boolean blocked = hasOverlay();
         hoverX = blocked ? -10000 : mouseX;
         hoverY = blocked ? -10000 : mouseY;
+        // What lies under a floating foreground panel must not react to the mouse (hover, tooltips)
+        boolean covered = !blocked && foregroundContains(mouseX, mouseY);
         UiRender.fill(g, 0, 0, this.width, this.height, Theme.SCRIM);
-        drawBackdrop(g, hoverX, hoverY);
+        drawBackdrop(g, covered ? -10000 : hoverX, covered ? -10000 : hoverY);
     }
 
     private void endFrame(Gfx g, int mouseX, int mouseY) {
