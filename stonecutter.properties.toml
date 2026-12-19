@@ -86,5 +86,5 @@ deps.fabric-api = "0.165.0+26.3"
 deps.minecraft = "26.4.1"
 deps.minecraft_range = ">=26.4 <=26.4.1"
 deps.fabric-api = "0.170.0+26.4.1"
-publish.additionalVersions = ["26.4"]
+publish.additionalVersions = ["26.4.1"]
 deps.fabric-loader = "0.20.1"
