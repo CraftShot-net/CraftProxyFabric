@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.1
+
+- Minecraft 26.4.1 support.
+
 ## 1.9.0
 
 - Chat: collapse the sidebar to a narrow rail of chat avatars with unread counts, so the chat gets more room.
