@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.10.0
+
+- New look for every CraftProxy menu: black, calm surfaces with thin lines, a smooth font, rounded corners and new icons that stay sharp at every GUI scale.
+- NeoForge 1.21.1 and Forge 1.20.1 support.
+- Settings: rows are grouped, and the options of a category are easier to scan.
+- Social: the sidebar, group view, chat header and call bar were rebuilt with even spacing.
+- Fixed: capes were missing and the wardrobe preview was wrong on 1.20.1 and 1.21.1.
+- Fixed: settings categories no longer overlap the legal links in small windows.
+
 ## 1.9.1
 
 - Minecraft 26.4.1 support.
