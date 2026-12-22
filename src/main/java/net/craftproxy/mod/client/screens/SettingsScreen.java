@@ -78,6 +78,7 @@ public class SettingsScreen extends UiScreen {
     }
 
     private static final int CATEGORY_H = 22;
+    private static final int LEGAL_LINKS = 3;
     private static final int ROW_GAP = 6;
     private static final int SWITCH_W = 22;
     private static final int SWITCH_H = 12;
@@ -271,37 +272,43 @@ public class SettingsScreen extends UiScreen {
         clearSearchButton.visible = !searchField.getValue().isEmpty();
         if (clearSearchButton.visible) drawButton(g, clearSearchButton, mx, my);
 
-        UiRender.text(g, this.font, trs("categories").toUpperCase(Locale.ROOT), wx + 10, top + 34, Theme.TEXT_MUTED);
-
         int x = wx + 6;
         int w = catW - 12;
-        int listTop = top + 48;
         Category[] categories = Category.values();
+        // Small windows and large GUI scales: drop the heading and move the categories closer together,
+        // so they never run into the legal links below.
+        int legalTop = bottom - 16 - LEGAL_LINKS * 11;
+        int listTop = top + 48;
+        boolean compact = listTop + categories.length * CATEGORY_H > legalTop - 4;
+        if (compact) listTop = top + 32;
+        else UiRender.text(g, this.font, trs("categories").toUpperCase(Locale.ROOT), wx + 10, top + 34, Theme.TEXT_MUTED);
+        int step = Math.max(12, Math.min(CATEGORY_H, (legalTop - 4 - listTop) / categories.length));
+        int rowH = step - (step < CATEGORY_H ? 1 : 2);
         // While searching the results span every category, so none is marked as selected.
         boolean searching = searching();
 
         for (int i = 0; i < categories.length; i++) {
-            int y = listTop + i * CATEGORY_H;
+            int y = listTop + i * step;
             boolean active = !searching && categories[i] == activeCategory;
-            float t = hover.update("cat:" + categories[i].key, !active && UiRender.inside(mx, my, x, y, w, CATEGORY_H - 2));
-            if (t > 0.01F) UiRender.roundRect(g, x, y, w, CATEGORY_H - 2, 4, Theme.mix(Theme.SIDEBAR, Theme.SURFACE_HOVER, t));
+            float t = hover.update("cat:" + categories[i].key, !active && UiRender.inside(mx, my, x, y, w, rowH));
+            if (t > 0.01F) UiRender.roundRect(g, x, y, w, rowH, 4, Theme.mix(Theme.SIDEBAR, Theme.SURFACE_HOVER, t));
         }
 
         // Selection highlight slides between categories.
         float indicator = categoryIndicator.update(activeCategory.ordinal(), 18.0F);
         if (!searching) {
-            int iy = listTop + Math.round(indicator * CATEGORY_H);
-            UiRender.roundRect(g, x, iy, w, CATEGORY_H - 2, 4, Theme.SURFACE_ACTIVE);
-            UiRender.roundRect(g, x, iy + 5, 2, CATEGORY_H - 12, 1, Theme.ACCENT);
+            int iy = listTop + Math.round(indicator * step);
+            UiRender.roundRect(g, x, iy, w, rowH, 4, Theme.SURFACE_ACTIVE);
+            UiRender.roundRect(g, x, iy + rowH / 4, 2, rowH - rowH / 4 * 2, 1, Theme.ACCENT);
         }
 
         for (int i = 0; i < categories.length; i++) {
             Category category = categories[i];
-            int y = listTop + i * CATEGORY_H;
+            int y = listTop + i * step;
             boolean active = !searching && category == activeCategory;
-            category.icon.drawCentered(g, x + 11, y + (CATEGORY_H - 2) / 2, 1, active ? Theme.ACCENT_HOVER : Theme.TEXT_MUTED);
-            UiRender.text(g, this.font, UiRender.ellipsize(this.font, trs("category." + category.key), w - 28), x + 21, y + 6, active ? Theme.TEXT : Theme.TEXT_SECONDARY);
-            hits.add(x, y, w, CATEGORY_H - 2, () -> {
+            category.icon.drawCentered(g, x + 11, y + rowH / 2, 1, active ? Theme.ACCENT_HOVER : Theme.TEXT_MUTED);
+            UiRender.text(g, this.font, UiRender.ellipsize(this.font, trs("category." + category.key), w - 28), x + 21, y + (rowH - 8) / 2, active ? Theme.TEXT : Theme.TEXT_SECONDARY);
+            hits.add(x, y, w, rowH, () -> {
                 if (category != activeCategory || searching()) {
                     UiButton.playClick();
                     searchField.setValue("");
@@ -318,7 +325,7 @@ public class SettingsScreen extends UiScreen {
                 {trs("legal.privacy_craftproxy"), craftProxy + "/privacy-policy"},
                 {trs("legal.privacy_craftshot"), Endpoints.craftShot() + "/privacy-policy?lang=" + CraftShotApi.language()},
         };
-        int ly = bottom - 16 - links.length * 11;
+        int ly = legalTop;
         for (String[] link : links) {
             String label = UiRender.ellipsize(this.font, link[0], catW - 16);
             int lw = this.font.width(label);
