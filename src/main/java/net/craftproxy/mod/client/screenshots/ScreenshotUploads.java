@@ -7,6 +7,8 @@ import com.google.gson.JsonParser;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import net.craftproxy.mod.client.MCTunnelClient;
 import net.craftproxy.mod.client.chat.ChatAttachment;
 import net.craftproxy.mod.client.chat.ChatSendException;
@@ -20,8 +22,7 @@ import net.craftproxy.mod.client.images.ImageCodec;
 import net.craftproxy.mod.client.screens.CraftShotScreen;
 import net.craftproxy.mod.client.screens.ScreenshotsScreen;
 import net.craftproxy.mod.client.utils.HttpUtils;
-import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
-import net.fabricmc.loader.api.FabricLoader;
+import net.craftproxy.mod.platform.Platform;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ChatScreen;
@@ -30,11 +31,6 @@ import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.TranslatableContents;
-//? if >=26.1 {
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
-//?} else {
-//import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
-//?}
 
 import java.io.File;
 import java.io.IOException;
@@ -95,7 +91,7 @@ public final class ScreenshotUploads {
 
     /** The CraftShot mod offers its own upload link; with both installed, only that one shows. */
     public static boolean craftShotModInstalled() {
-        return FabricLoader.getInstance().isModLoaded(CRAFTSHOT_MOD_ID);
+        return Platform.isModLoaded(CRAFTSHOT_MOD_ID);
     }
 
     public static boolean enabled() {
@@ -159,32 +155,18 @@ public final class ScreenshotUploads {
      * {@code /craftproxy upload <id>} and {@code /craftproxy view <id>}: run by the chat links, not
      * meant to be typed. {@code /craftproxy screenshots} opens the screenshot manager.
      */
-    public static void registerCommand(CommandDispatcher<FabricClientCommandSource> dispatcher) {
-        //? if >=26.1 {
-        dispatcher.register(ClientCommands.literal("craftproxy")
-                .then(ClientCommands.literal("upload")
-                        .then(ClientCommands.argument("id", IntegerArgumentType.integer(1))
+    public static <S> void registerCommand(CommandDispatcher<S> dispatcher) {
+        dispatcher.register(LiteralArgumentBuilder.<S>literal("craftproxy")
+                .then(LiteralArgumentBuilder.<S>literal("upload")
+                        .then(RequiredArgumentBuilder.<S, Integer>argument("id", IntegerArgumentType.integer(1))
                                 .executes(ctx -> upload(IntegerArgumentType.getInteger(ctx, "id")))))
-                .then(ClientCommands.literal("view")
-                        .then(ClientCommands.argument("id", IntegerArgumentType.integer(1))
+                .then(LiteralArgumentBuilder.<S>literal("view")
+                        .then(RequiredArgumentBuilder.<S, Integer>argument("id", IntegerArgumentType.integer(1))
                                 .executes(ctx -> view(IntegerArgumentType.getInteger(ctx, "id")))))
-                .then(ClientCommands.literal("post")
-                        .then(ClientCommands.argument("guid", StringArgumentType.word())
+                .then(LiteralArgumentBuilder.<S>literal("post")
+                        .then(RequiredArgumentBuilder.<S, String>argument("guid", StringArgumentType.word())
                                 .executes(ctx -> showPost(StringArgumentType.getString(ctx, "guid")))))
-                .then(ClientCommands.literal("screenshots").executes(ctx -> view(0))));
-        //?} else {
-        /*dispatcher.register(ClientCommandManager.literal("craftproxy")
-                .then(ClientCommandManager.literal("upload")
-                        .then(ClientCommandManager.argument("id", IntegerArgumentType.integer(1))
-                                .executes(ctx -> upload(IntegerArgumentType.getInteger(ctx, "id")))))
-                .then(ClientCommandManager.literal("view")
-                        .then(ClientCommandManager.argument("id", IntegerArgumentType.integer(1))
-                                .executes(ctx -> view(IntegerArgumentType.getInteger(ctx, "id")))))
-                .then(ClientCommandManager.literal("post")
-                        .then(ClientCommandManager.argument("guid", StringArgumentType.word())
-                                .executes(ctx -> showPost(StringArgumentType.getString(ctx, "guid")))))
-                .then(ClientCommandManager.literal("screenshots").executes(ctx -> view(0))));
-        *///?}
+                .then(LiteralArgumentBuilder.<S>literal("screenshots").executes(ctx -> view(0))));
     }
 
     /** Opens the manager, on the screenshot of link {@code id} if it still exists (0: the gallery). */
@@ -245,7 +227,7 @@ public final class ScreenshotUploads {
      */
     private static final Map<String, String> UPLOADED = new ConcurrentHashMap<>();
     private static final Set<String> UPLOADING = ConcurrentHashMap.newKeySet();
-    private static final Path UPLOADS_FILE = FabricLoader.getInstance().getConfigDir().resolve("craftproxy-screenshot-uploads.json");
+    private static final Path UPLOADS_FILE = Platform.configDir().resolve("craftproxy-screenshot-uploads.json");
     private static volatile boolean uploadsLoaded;
 
     private static String fileKey(File file) {

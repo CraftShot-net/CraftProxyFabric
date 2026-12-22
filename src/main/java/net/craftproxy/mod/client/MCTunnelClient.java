@@ -1,8 +1,11 @@
 package net.craftproxy.mod.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import net.craftproxy.mod.CraftProxy;
 import net.craftproxy.mod.client.compat.ClientCompat;
+import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.ClientSettings.Toggle;
 import net.craftproxy.mod.client.config.Endpoints;
@@ -31,33 +34,6 @@ import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.update.AutoUpdater;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.craftproxy.mod.client.utils.SkinManager;
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
-import net.fabricmc.fabric.api.client.screen.v1.Screens;
-//? if >=26.1 {
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
-import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback;
-//?} else {
-/*import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-*///?}
-//? if >=1.21.9 {
-import net.craftproxy.mod.client.cosmetics.CustomCapeLayer;
-import net.craftproxy.mod.client.managers.CapeManager;
-import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityFeatureRenderEvents;
-import net.minecraft.client.renderer.entity.player.AvatarRenderer;
-import net.minecraft.client.renderer.entity.state.AvatarRenderState;
-//?}
-//? if >=1.21.9 && <26.1 {
-//import net.fabricmc.fabric.api.client.rendering.v1.LivingEntityFeatureRendererRegistrationCallback;
-//?}
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -85,6 +61,7 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -94,9 +71,15 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
 
-public class MCTunnelClient implements ClientModInitializer {
+/**
+ * The client side of the mod, independent of the mod loader. The classes in {@code client.platform}
+ * call the {@code on...} methods from the events of their loader.
+ */
+public class MCTunnelClient {
     private static final String TRANSLATION_PREFIX = "message.craftproxy.client.";
     public static MCTunnelClient instance;
     public static TunnelClient tunnelClient;
@@ -115,6 +98,7 @@ public class MCTunnelClient implements ClientModInitializer {
     //?} else {
     //private static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYSYM;
     //?}
+    private static final List<KeyMapping> KEYS = new ArrayList<>();
     private static final KeyMapping openFriendsKey = registerKey(new KeyMapping("key.craftproxy.open_friends", KEYBOARD, InputConstants.KEY_I, CATEGORY));
     private static final KeyMapping openWardrobeKey = registerKey(new KeyMapping("key.craftproxy.open_wardrobe", KEYBOARD, InputConstants.KEY_H, CATEGORY));
     private static final KeyMapping openSettingsKey = registerKey(new KeyMapping("key.craftproxy.open_settings", KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
@@ -134,224 +118,21 @@ public class MCTunnelClient implements ClientModInitializer {
     private static final int MOD_BUTTON_COLUMN_TOP = 92;
 
     private static KeyMapping registerKey(KeyMapping key) {
-        //? if >=26.1 {
-        return KeyMappingHelper.registerKeyMapping(key);
-        //?} else {
-        //return KeyBindingHelper.registerKeyBinding(key);
-        //?}
+        KEYS.add(key);
+        return key;
     }
 
-    @Override
-    public void onInitializeClient() {
+    /** All key mappings of the mod, for the loader to register. */
+    public static List<KeyMapping> keyMappings() {
+        return List.copyOf(KEYS);
+    }
+
+    public static void init() {
         final Minecraft mc = Minecraft.getInstance();
         tunnelClient = new TunnelClient();
-        instance = this;
-
-        ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
-            lastKnownMcToken = mc.getUser().getAccessToken();
-            authenticate(mc);
-
-            if (ClientSettings.get(Toggle.DISCORD_PRESENCE)) DiscordRPCManager.init();
-            AutoUpdater.start();
-        });
+        instance = new MCTunnelClient();
 
         ClientSettings.addListener(MCTunnelClient::onSettingChanged);
-
-        ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-            if (ClientSettings.get(Toggle.MENU_BUTTONS)) {
-                if (screen instanceof PauseScreen) addPauseMenuButtons(screen, scaledWidth);
-                else if (screen instanceof TitleScreen) addTitleMenuButtons(screen, scaledWidth);
-            }
-
-            // Chat toasts are regular vanilla toasts; clicks are routed through the screen events
-            // so the toast can open the conversation (works on title, pause and social screens).
-            //? if >=1.21.9 {
-            ScreenMouseEvents.allowMouseClick(screen).register((s, event) ->
-                    !ChatToast.clickAt(event.x(), event.y(), event.button())
-                            && !net.craftproxy.mod.client.gui.CraftShotToast.clickAt(event.x(), event.y(), event.button()));
-            //?} else {
-            /*ScreenMouseEvents.allowMouseClick(screen).register((s, mouseX, mouseY, button) ->
-                    !ChatToast.clickAt(mouseX, mouseY, button)
-                            && !net.craftproxy.mod.client.gui.CraftShotToast.clickAt(mouseX, mouseY, button));
-            *///?}
-
-            // Vanilla only fires key mappings without an open screen, so menus get the hotkeys here.
-            //? if >=1.21.9 {
-            ScreenKeyboardEvents.allowKeyPress(screen).register((s, event) ->
-                    !handleMenuHotkey(s, openFriendsKey.matches(event), openWardrobeKey.matches(event))
-                            && !handleSettingsHotkey(s, openSettingsKey.matches(event))
-                            && !handleScreenshotsHotkey(s, openScreenshotsKey.matches(event))
-                            && !handleCraftShotHotkey(s, openCraftShotKey.matches(event)));
-            //?} else {
-            /*ScreenKeyboardEvents.allowKeyPress(screen).register((s, key, scancode, modifiers) ->
-                    !handleMenuHotkey(s, openFriendsKey.matches(key, scancode), openWardrobeKey.matches(key, scancode))
-                            && !handleSettingsHotkey(s, openSettingsKey.matches(key, scancode))
-                            && !handleScreenshotsHotkey(s, openScreenshotsKey.matches(key, scancode))
-                            && !handleCraftShotHotkey(s, openCraftShotKey.matches(key, scancode)));
-            *///?}
-        });
-
-        // Call overlay (members, who speaks) on top of the game HUD
-        //? if >=26.4 {
-        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
-                graphics -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
-        //?} else if >=26.1 {
-        /*net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
-                (graphics, delta) -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
-        *///?} else if >=1.21.6 {
-        /*net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(CraftProxy.id("call_overlay"),
-                (graphics, delta) -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
-        *///?} else {
-        /*net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register(
-                (graphics, delta) -> net.craftproxy.mod.client.voice.CallOverlay.draw(new net.craftproxy.mod.client.compat.Gfx(graphics)));
-        *///?}
-
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            SkinManager.tick(client);
-            WorldGroups.tick(client);
-            InputActivity.tick(client);
-            net.craftproxy.mod.client.voice.Calls.tick();
-            while (callAnswerKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.answerOrHangUp();
-            while (callMuteKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.toggleMute();
-            while (callDeafenKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.toggleDeafen();
-
-            if (pendingHotkeyAction != null) {
-                Runnable action = pendingHotkeyAction;
-                pendingHotkeyAction = null;
-                action.run();
-            }
-
-            while (openFriendsKey.consumeClick()) {
-                if (ClientCompat.currentScreen() == null && apiToken != null) {
-                    ClientCompat.setScreen(SocialScreen.getInstance());
-                }
-            }
-
-            while (openWardrobeKey.consumeClick()) {
-                if (ClientCompat.currentScreen() == null && apiToken != null) {
-                    ClientCompat.setScreen(WardrobeScreen.getInstance());
-                }
-            }
-
-            while (openSettingsKey.consumeClick()) {
-                if (ClientCompat.currentScreen() == null) {
-                    SettingsScreen.open();
-                }
-            }
-
-            while (openCraftShotKey.consumeClick()) {
-                if (ClientCompat.currentScreen() == null && apiToken != null) {
-                    net.craftproxy.mod.client.screens.CraftShotScreen.open();
-                }
-            }
-
-            while (openScreenshotsKey.consumeClick()) {
-                if (ClientCompat.currentScreen() == null) {
-                    ScreenshotsScreen.open(null, null);
-                }
-            }
-
-            //detect account switch
-
-            String currentMcToken = mc.getUser().getAccessToken();
-
-            // If the token changed...
-            if (lastKnownMcToken != null && !lastKnownMcToken.equals(currentMcToken)) {
-                lastKnownMcToken = currentMcToken;
-                apiToken = null;
-                craftshotToken = null;
-                craftshotUserId = null;
-                ChatServices.reset();
-                net.craftproxy.mod.client.craftshot.CraftShotNotifications.reset();
-                net.craftproxy.mod.client.screens.CraftShotScreen.forget();
-
-                // If the tunnel is currently active, kill it immediately
-                if (tunnelClient.isConnected()) {
-                    tunnelClient.disconnect();
-                    if (mc.player != null) {
-                        ClientCompat.chat(tr("account_changed_disconnected").withStyle(ChatFormatting.RED));
-                    }
-                }
-
-                // Check if the new token is actually a real token (not offline/temporary)
-                boolean isRealToken = currentMcToken.length() > 20;
-
-                if (isRealToken) {
-                    System.out.println("[CraftProxy] Valid new account detected! Re-authenticating...");
-                    authenticate(mc);
-                } else {
-                    System.out.println("[CraftProxy] Account cleared/offline. Waiting for valid login...");
-                    loginGeneration.incrementAndGet(); // stop retries for the previous account
-                    FriendManager.shutdownAndSetOffline();
-                    WardrobeManager.shutdown();
-                }
-            }
-        });
-        // Run by the [Upload] link next to "Saved screenshot as ...".
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> ScreenshotUploads.registerCommand(dispatcher));
-        //? if >=26.1 {
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommands.literal("host").executes(ctx -> {
-        //?} else {
-        //ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(ClientCommandManager.literal("host").executes(ctx -> {
-        //?}
-
-
-            if (mc.getSingleplayerServer() == null) {
-                ctx.getSource().sendFeedback(tr("singleplayer_required").withStyle(ChatFormatting.RED));
-                return 0;
-            }
-
-            if (tunnelClient.isConnected()) {
-                ctx.getSource().sendFeedback(tr("already_hosting_prefix").withStyle(ChatFormatting.YELLOW).append(Component.literal(tunnelClient.getHostname()).withStyle(ChatFormatting.WHITE)));
-                return 0;
-            }
-
-
-            TunnelManager.host(mc, tunnelClient, hostname -> {});
-
-            return 1;
-        })));
-
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
-            clientStopping = true;
-            if (tunnelClient.isConnected()) tunnelClient.disconnect();
-            FriendManager.shutdownAndSetOffline();
-            WardrobeManager.shutdown();
-            ChatServices.reset();
-            DiscordRPCManager.shutdown();
-        });
-
-        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
-            DiscordRPCManager.updateDiscordPresence(mc);
-            ModBadgeManager.clear();
-        });
-
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            if (tunnelClient.isConnected()) { tunnelClient.disconnect();
-                FriendManager.getInstance().clearWorldInvites();
-            }
-            DiscordRPCManager.updateDiscordPresence(mc);
-        });
-
-        // Before 1.21.9 capes are injected through AbstractClientPlayerMixin instead.
-        //? if >=26.1 {
-        LivingEntityRenderLayerRegistrationCallback.EVENT.register((entityType, entityRenderer, registrationHelper, context) -> {
-        //?} else if >=1.21.9 {
-        //LivingEntityFeatureRendererRegistrationCallback.EVENT.register((entityType, entityRenderer, registrationHelper, context) -> {
-        //?}
-        //? if >=1.21.9 {
-            if (entityRenderer instanceof AvatarRenderer<?> avatarRenderer) {
-                registrationHelper.register(new CustomCapeLayer(avatarRenderer, context.getModelSet(), context.getEquipmentAssets()));
-            }
-        });
-
-        LivingEntityFeatureRenderEvents.ALLOW_CAPE_RENDER.register(state -> {
-            if (state instanceof AvatarRenderState avatarState) {
-                return CapeManager.getCapeFor(avatarState.id) == null;
-            }
-            return true;
-        });
-        //?}
 
         // Daemon thread so it never keeps the JVM alive after the client shuts down.
         Executors.newSingleThreadScheduledExecutor(r -> {
@@ -376,6 +157,178 @@ public class MCTunnelClient implements ClientModInitializer {
 
         }, 10, 30, TimeUnit.SECONDS);
 
+    }
+
+    public static void onStarted() {
+        Minecraft mc = Minecraft.getInstance();
+        lastKnownMcToken = mc.getUser().getAccessToken();
+        authenticate(mc);
+
+        if (ClientSettings.get(Toggle.DISCORD_PRESENCE)) DiscordRPCManager.init();
+        AutoUpdater.start();
+    }
+
+    /** {@code addWidget} adds a widget to the screen that was just initialized. */
+    public static void onScreenInit(Screen screen, int width, Consumer<AbstractWidget> addWidget) {
+        if (!ClientSettings.get(Toggle.MENU_BUTTONS)) return;
+        if (screen instanceof PauseScreen) addPauseMenuButtons(screen, width, addWidget);
+        else if (screen instanceof TitleScreen) addTitleMenuButtons(screen, width, addWidget);
+    }
+
+    /**
+     * Chat toasts are regular vanilla toasts; clicks are routed through the screen events
+     * so the toast can open the conversation (works on title, pause and social screens).
+     *
+     * @return true when the click was used and must not reach the screen
+     */
+    public static boolean onScreenClick(double mouseX, double mouseY, int button) {
+        return ChatToast.clickAt(mouseX, mouseY, button)
+                || net.craftproxy.mod.client.gui.CraftShotToast.clickAt(mouseX, mouseY, button);
+    }
+
+    /**
+     * Vanilla only fires key mappings without an open screen, so menus get the hotkeys here.
+     *
+     * @return true when the key was used and must not reach the screen
+     */
+    public static boolean onScreenKey(Screen screen, Predicate<KeyMapping> matches) {
+        return handleMenuHotkey(screen, matches.test(openFriendsKey), matches.test(openWardrobeKey))
+                || handleSettingsHotkey(screen, matches.test(openSettingsKey))
+                || handleScreenshotsHotkey(screen, matches.test(openScreenshotsKey))
+                || handleCraftShotHotkey(screen, matches.test(openCraftShotKey));
+    }
+
+    /** Call overlay (members, who speaks) on top of the game HUD. */
+    public static void drawHud(Gfx graphics) {
+        net.craftproxy.mod.client.voice.CallOverlay.draw(graphics);
+    }
+
+    public static void onTickEnd() {
+        Minecraft mc = Minecraft.getInstance();
+        refreshMenuButtons();
+        SkinManager.tick(mc);
+        WorldGroups.tick(mc);
+        InputActivity.tick(mc);
+        net.craftproxy.mod.client.voice.Calls.tick();
+        while (callAnswerKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.answerOrHangUp();
+        while (callMuteKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.toggleMute();
+        while (callDeafenKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.toggleDeafen();
+
+        if (pendingHotkeyAction != null) {
+            Runnable action = pendingHotkeyAction;
+            pendingHotkeyAction = null;
+            action.run();
+        }
+
+        while (openFriendsKey.consumeClick()) {
+            if (ClientCompat.currentScreen() == null && apiToken != null) {
+                ClientCompat.setScreen(SocialScreen.getInstance());
+            }
+        }
+
+        while (openWardrobeKey.consumeClick()) {
+            if (ClientCompat.currentScreen() == null && apiToken != null) {
+                ClientCompat.setScreen(WardrobeScreen.getInstance());
+            }
+        }
+
+        while (openSettingsKey.consumeClick()) {
+            if (ClientCompat.currentScreen() == null) {
+                SettingsScreen.open();
+            }
+        }
+
+        while (openCraftShotKey.consumeClick()) {
+            if (ClientCompat.currentScreen() == null && apiToken != null) {
+                net.craftproxy.mod.client.screens.CraftShotScreen.open();
+            }
+        }
+
+        while (openScreenshotsKey.consumeClick()) {
+            if (ClientCompat.currentScreen() == null) {
+                ScreenshotsScreen.open(null, null);
+            }
+        }
+
+        //detect account switch
+
+        String currentMcToken = mc.getUser().getAccessToken();
+
+        // If the token changed...
+        if (lastKnownMcToken != null && !lastKnownMcToken.equals(currentMcToken)) {
+            lastKnownMcToken = currentMcToken;
+            apiToken = null;
+            craftshotToken = null;
+            craftshotUserId = null;
+            ChatServices.reset();
+            net.craftproxy.mod.client.craftshot.CraftShotNotifications.reset();
+            net.craftproxy.mod.client.screens.CraftShotScreen.forget();
+
+            // If the tunnel is currently active, kill it immediately
+            if (tunnelClient.isConnected()) {
+                tunnelClient.disconnect();
+                if (mc.player != null) {
+                    ClientCompat.chat(tr("account_changed_disconnected").withStyle(ChatFormatting.RED));
+                }
+            }
+
+            // Check if the new token is actually a real token (not offline/temporary)
+            boolean isRealToken = currentMcToken.length() > 20;
+
+            if (isRealToken) {
+                System.out.println("[CraftProxy] Valid new account detected! Re-authenticating...");
+                authenticate(mc);
+            } else {
+                System.out.println("[CraftProxy] Account cleared/offline. Waiting for valid login...");
+                loginGeneration.incrementAndGet(); // stop retries for the previous account
+                FriendManager.shutdownAndSetOffline();
+                WardrobeManager.shutdown();
+            }
+        }
+    }
+
+    public static <S> void registerCommands(CommandDispatcher<S> dispatcher) {
+        // Run by the [Upload] link next to "Saved screenshot as ...".
+        ScreenshotUploads.registerCommand(dispatcher);
+        dispatcher.register(LiteralArgumentBuilder.<S>literal("host").executes(ctx -> host()));
+    }
+
+    private static int host() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.getSingleplayerServer() == null) {
+            ClientCompat.chat(tr("singleplayer_required").withStyle(ChatFormatting.RED));
+            return 0;
+        }
+
+        if (tunnelClient.isConnected()) {
+            ClientCompat.chat(tr("already_hosting_prefix").withStyle(ChatFormatting.YELLOW).append(Component.literal(tunnelClient.getHostname()).withStyle(ChatFormatting.WHITE)));
+            return 0;
+        }
+
+        TunnelManager.host(mc, tunnelClient, hostname -> {});
+        return 1;
+    }
+
+    public static void onStopping() {
+        clientStopping = true;
+        if (tunnelClient.isConnected()) tunnelClient.disconnect();
+        FriendManager.shutdownAndSetOffline();
+        WardrobeManager.shutdown();
+        ChatServices.reset();
+        DiscordRPCManager.shutdown();
+    }
+
+    public static void onJoin() {
+        DiscordRPCManager.updateDiscordPresence(Minecraft.getInstance());
+        ModBadgeManager.clear();
+    }
+
+    public static void onDisconnect() {
+        if (tunnelClient.isConnected()) {
+            tunnelClient.disconnect();
+            FriendManager.getInstance().clearWorldInvites();
+        }
+        DiscordRPCManager.updateDiscordPresence(Minecraft.getInstance());
     }
 
     /** Opens (or toggles) the social / wardrobe screen from any menu; returns true when the key was used. */
@@ -491,11 +444,11 @@ public class MCTunnelClient implements ClientModInitializer {
     private static final String DISCORD_URL = Endpoints.discord();
 
     private static List<AbstractWidget> widgetsOf(Screen screen) {
-        //? if >=26.1 {
-        return Screens.getWidgets(screen);
-        //?} else {
-        //return Screens.getButtons(screen);
-        //?}
+        List<AbstractWidget> widgets = new ArrayList<>();
+        for (GuiEventListener child : screen.children()) {
+            if (child instanceof AbstractWidget widget) widgets.add(widget);
+        }
+        return widgets;
     }
 
     private static Optional<AbstractWidget> findButtonByText(Screen screen, String text) {
@@ -509,6 +462,9 @@ public class MCTunnelClient implements ClientModInitializer {
     // player prefers it or the column would not fit next to the vanilla buttons.
 
     private static final int MENU_BUTTON_H = 20;
+    /** The menu that got our buttons last, and what to run each tick while it is open. */
+    private static Screen menuButtonScreen;
+    private static final List<Runnable> menuButtonRefreshers = new ArrayList<>();
     private static final int MENU_BUTTON_STEP = 24;
 
     /** One entry of the menu button column. */
@@ -553,7 +509,9 @@ public class MCTunnelClient implements ClientModInitializer {
     }
 
     /** Title screen: labeled column right of the main buttons, or icons in the top-right corner. */
-    private static void addTitleMenuButtons(Screen screen, int width) {
+    private static void addTitleMenuButtons(Screen screen, int width, Consumer<AbstractWidget> addWidget) {
+        menuButtonScreen = screen;
+        menuButtonRefreshers.clear();
         List<MenuEntry> entries = List.of(craftShotEntry(), socialEntry(), wardrobeEntry(), screenshotsEntry(screen), settingsEntry(), discordEntry(screen));
         Optional<AbstractWidget> anchor = findButtonByText(screen, Component.translatable("menu.singleplayer").getString());
         int columnW = labeledWidth(entries);
@@ -562,26 +520,28 @@ public class MCTunnelClient implements ClientModInitializer {
             int bottom = top + entries.size() * MENU_BUTTON_STEP;
             int x = rightEdgeOfRow(screen, anchor.get().getX(), top, bottom) + 8;
             if (x + columnW <= width - 4) {
-                addColumn(screen, entries, x, top, columnW);
+                addColumn(entries, x, top, columnW, addWidget);
                 return;
             }
         }
         // Compact: right to left in the top-right corner.
         for (int i = 0; i < entries.size(); i++) {
-            addMenuButton(screen, entries.get(i), width - 24 - i * 24, 6, 0);
+            addMenuButton(entries.get(i), width - 24 - i * 24, 6, 0, addWidget);
         }
     }
 
     /** Pause menu: column right of the vanilla buttons, labeled when it fits. */
-    private static void addPauseMenuButtons(Screen screen, int width) {
+    private static void addPauseMenuButtons(Screen screen, int width, Consumer<AbstractWidget> addWidget) {
+        menuButtonScreen = screen;
+        menuButtonRefreshers.clear();
         List<MenuEntry> entries = List.of(craftShotEntry(), socialEntry(), wardrobeEntry(), screenshotsEntry(screen), settingsEntry());
         Optional<AbstractWidget> anchor = findButtonByText(screen, Component.translatable("menu.returnToGame").getString());
         int x = anchor.map(a -> a.getX() + a.getWidth()).orElse(width / 2 + 102) + MOD_BUTTON_MARGIN;
         int y = anchor.map(AbstractWidget::getY).orElse(MOD_BUTTON_COLUMN_TOP);
         int columnW = labeledWidth(entries);
         boolean labeled = !ClientSettings.get(Toggle.COMPACT_MENU_BUTTONS) && x + 2 + columnW <= width - 4;
-        if (labeled) addColumn(screen, entries, x + 2, y, columnW);
-        else addColumn(screen, entries, x, y, 0);
+        if (labeled) addColumn(entries, x + 2, y, columnW, addWidget);
+        else addColumn(entries, x, y, 0, addWidget);
     }
 
     /**
@@ -604,13 +564,13 @@ public class MCTunnelClient implements ClientModInitializer {
     }
 
     /** Stacks the entries vertically; {@code labeledWidth} 0 means square icon buttons. */
-    private static void addColumn(Screen screen, List<MenuEntry> entries, int x, int y, int labeledWidth) {
+    private static void addColumn(List<MenuEntry> entries, int x, int y, int labeledWidth, Consumer<AbstractWidget> addWidget) {
         for (int i = 0; i < entries.size(); i++) {
-            addMenuButton(screen, entries.get(i), x, y + i * MENU_BUTTON_STEP, labeledWidth);
+            addMenuButton(entries.get(i), x, y + i * MENU_BUTTON_STEP, labeledWidth, addWidget);
         }
     }
 
-    private static void addMenuButton(Screen screen, MenuEntry entry, int x, int y, int labeledWidth) {
+    private static void addMenuButton(MenuEntry entry, int x, int y, int labeledWidth, Consumer<AbstractWidget> addWidget) {
         Button button;
         if (labeledWidth > 0) {
             button = new LabeledButton(x, y, labeledWidth, MENU_BUTTON_H, entry.label(), entry.texture(), entry.glyph(), entry.onPress())
@@ -629,8 +589,14 @@ public class MCTunnelClient implements ClientModInitializer {
             else button.setTooltip(labeledWidth > 0 ? null : Tooltip.create(entry.label()));
         };
         refresh.run();
-        widgetsOf(screen).add(button);
-        if (entry.needsConnection()) ScreenEvents.afterTick(screen).register(s -> refresh.run());
+        addWidget.accept(button);
+        if (entry.needsConnection()) menuButtonRefreshers.add(refresh);
+    }
+
+    /** Enables the buttons that need a connection once the login went through. */
+    private static void refreshMenuButtons() {
+        if (menuButtonScreen == null) return;
+        if (ClientCompat.currentScreen() == menuButtonScreen) menuButtonRefreshers.forEach(Runnable::run);
     }
 
     // Friend requests plus world invites, shown as badge on the friends button.

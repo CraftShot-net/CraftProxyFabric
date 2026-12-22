@@ -47,9 +47,19 @@ class ModRootPlugin : Plugin<Project> {
 				dependsOn(stonecutter.active!!.project + ":runServer")
 			}
 
-			for (version in stonecutter.versions.map { it.version }.distinct()) tasks.register("publish$version") {
-				group = "publishing"
-				dependsOn(stonecutter.tasks.names("publishMods") { metadata.version == version })
+			// "1.21.1" covers every loader of that version, "1.21.1-neoforge" only that one.
+			val versions = stonecutter.versions
+			val targets = versions.map { it.version }.distinct().associateWith { v -> versions.filter { it.version == v } } +
+				versions.associate { it.project to listOf(it) }
+			for ((target, nodes) in targets) {
+				tasks.register("publish$target") {
+					group = "publishing"
+					dependsOn(nodes.map { ":${it.project}:publishMods" })
+				}
+				tasks.register("buildAndCollect$target") {
+					group = "build"
+					dependsOn(nodes.map { ":${it.project}:buildAndCollect" })
+				}
 			}
 		}
 	}

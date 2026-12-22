@@ -1,15 +1,11 @@
 package net.craftproxy.mod;
 
-import net.fabricmc.api.ModInitializer;
-
 import net.minecraft.resources.Identifier;
 
-public class CraftProxy implements ModInitializer {
+public final class CraftProxy {
 	public static final String MOD_ID = "craftproxy";
 
-	@Override
-	public void onInitialize() {
-
+	private CraftProxy() {
 	}
 
 	public static Identifier id(String path) {

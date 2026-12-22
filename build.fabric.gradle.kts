@@ -36,7 +36,7 @@ loom {
 		runDirectory.set(layout.projectDirectory.dir(providers.gradleProperty("dev.runDir").getOrElse("run")))
 		jvmArguments.addAll(devJvmArgs)
 		// Log in with a real Microsoft account through DevAuth (see README).
-		jvmArguments.add("-Ddevauth.enabled=true")
+		jvmArguments.add("-Ddevauth.enabled=" + providers.gradleProperty("dev.auth").getOrElse("true"))
 		jvmArguments.add("-Ddevauth.account=" + providers.gradleProperty("dev.account").getOrElse("main"))
 		// Endpoint overrides for local development, e.g.
 		//   ./gradlew runActiveClient -Pcraftshot.url=http://localhost:8000

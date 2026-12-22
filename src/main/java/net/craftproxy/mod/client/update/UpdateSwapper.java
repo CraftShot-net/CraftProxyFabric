@@ -61,7 +61,7 @@ public final class UpdateSwapper {
     /** One attempt; {@code null} on success, otherwise why it failed. Public for the in-process path. */
     public static String swap(Path oldJar, Path newJar, Path target) {
         if (!Files.isRegularFile(newJar)) return "downloaded jar is missing";
-        // ".jar.old" is not loaded by Fabric, so a leftover never becomes a duplicate mod.
+        // ".jar.old" is not loaded by any mod loader, so a leftover never becomes a duplicate mod.
         Path aside = oldJar.resolveSibling(oldJar.getFileName() + ".old");
         try {
             if (Files.exists(oldJar)) {
@@ -83,7 +83,7 @@ public final class UpdateSwapper {
         try {
             Files.deleteIfExists(aside);
         } catch (Exception ignored) {
-            // Harmless: Fabric ignores it, and the next update run removes it.
+            // Harmless: the loader ignores it, and the next update run removes it.
         }
         return null;
     }

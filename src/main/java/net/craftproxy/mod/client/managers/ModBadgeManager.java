@@ -7,7 +7,7 @@ import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.ClientSettings.Toggle;
 import net.craftproxy.mod.client.config.Endpoints;
 import net.craftproxy.mod.client.utils.HttpUtils;
-import net.fabricmc.loader.api.FabricLoader;
+import net.craftproxy.mod.platform.Platform;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -116,7 +116,7 @@ public final class ModBadgeManager {
         if (mc.getUser() != null && uuid.equals(mc.getUser().getProfileId())) {
             // What the others see: the CraftShot logo too when the CraftShot mod runs alongside
             if (!showsOwnBadge()) return null;
-            return FabricLoader.getInstance().isModLoaded(CRAFTSHOT_MOD_ID) ? CRAFTPROXY_GLYPH + CRAFTSHOT_GLYPH : CRAFTPROXY_GLYPH;
+            return Platform.isModLoaded(CRAFTSHOT_MOD_ID) ? CRAFTPROXY_GLYPH + CRAFTSHOT_GLYPH : CRAFTPROXY_GLYPH;
         }
         // NPCs and fake tab entries use other UUID versions; real Minecraft accounts are version 4.
         if (uuid.version() != 4 || !ClientSettings.get(Toggle.SHOW_OTHER_BADGES)) return null;

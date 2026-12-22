@@ -23,7 +23,7 @@ import net.craftproxy.mod.client.voice.Microphones;
 import net.craftproxy.mod.client.voice.VoicePlayer;
 import net.craftproxy.mod.client.voice.VoiceSettings;
 import net.craftproxy.mod.client.voice.Wav;
-import net.fabricmc.loader.api.FabricLoader;
+import net.craftproxy.mod.platform.Platform;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -142,9 +142,8 @@ public class SettingsScreen extends UiScreen {
     }
 
     private static String modVersion() {
-        return FabricLoader.getInstance().getModContainer(CraftProxy.MOD_ID)
-                .map(container -> container.getMetadata().getVersion().getFriendlyString())
-                .orElse("?");
+        String version = Platform.versionOf(CraftProxy.MOD_ID);
+        return version == null ? "?" : version;
     }
 
     // =====================================================================================

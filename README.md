@@ -6,16 +6,17 @@ Host your Minecraft world to the public. Only the host needs the mod.
 
 One codebase, built for every version with [Stonecutter](https://stonecutter.kikugie.dev/)
 (based on [stonecutter-mod-template](https://github.com/rotgruengelb/stonecutter-mod-template)).
-The versions are the most played Fabric modpack versions on Modrinth:
+The versions are the most played modpack versions on Modrinth:
 
-| Minecraft      | Java | Notes                                   |
-|----------------|------|-----------------------------------------|
-| 26.3           | 25   | version kept in git (`vcsVersion`)      |
-| 26.2           | 25   |                                         |
-| 26.1 – 26.1.2  | 25   |                                         |
-| 1.21.11        | 21   |                                         |
-| 1.21 – 1.21.1  | 21   |                                         |
-| 1.20.1         | 17   |                                         |
+| Minecraft      | Java | Loaders          | Notes                              |
+|----------------|------|------------------|------------------------------------|
+| 26.4 – 26.4.1  | 25   | Fabric           | version kept in git (`vcsVersion`) |
+| 26.3           | 25   | Fabric           |                                    |
+| 26.2           | 25   | Fabric           |                                    |
+| 26.1 – 26.1.2  | 25   | Fabric           |                                    |
+| 1.21.11        | 21   | Fabric           |                                    |
+| 1.21 – 1.21.1  | 21   | Fabric, NeoForge |                                    |
+| 1.20.1         | 17   | Fabric, Forge    |                                    |
 
 ## Development
 
@@ -28,7 +29,7 @@ Requires Java 25 to run Gradle; the Java 17/21 toolchains are downloaded automat
 ./gradlew "Set active project to 1.20.1-fabric"   # switch the version shown in src/
 ```
 
-Always switch back to `26.3-fabric` (`./gradlew "Reset active project"`) before committing,
+Always switch back to `26.4-fabric` (`./gradlew "Reset active project"`) before committing,
 so `src/` stays in the committed state.
 
 ### Logging in with a real account
@@ -60,9 +61,16 @@ Most API differences are hidden behind `net.craftproxy.mod.client.compat`:
 
 `ResourceLocation` (before 1.21.11) and `Identifier` are swapped automatically, see `build.fabric.gradle.kts`.
 
+### Loader-specific code
+
+Only `Platform` (paths, versions, other mods) and the classes in `net.craftproxy.mod.client.platform`
+(events, key mappings, commands) know the mod loader. The events call the `on...` methods of
+`MCTunnelClient`, so everything else works on every loader. Loader conditions look like
+`//? if neoforge {`. NeoForge 1.21.1 covers Minecraft 1.21.1 only.
+
 ### Adding a Minecraft version
 
-1. Add `match("<version>", "fabric")` in `settings.gradle.kts`.
+1. Add `match("<version>", "fabric")` in `settings.gradle.kts`, plus `"neoforge"` or `"forge"` if wanted.
 2. Add a `[fabric."<version>"]` table with `deps.minecraft` and `deps.fabric-api` in `stonecutter.properties.toml`.
 3. Build it and fix compile errors with Stonecutter conditions or `compat` helpers.
 

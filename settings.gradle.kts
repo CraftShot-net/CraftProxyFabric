@@ -4,6 +4,7 @@ pluginManagement {
 		mavenCentral()
 		gradlePluginPortal()
 		maven("https://maven.fabricmc.net/") { name = "Fabric" }
+		maven("https://maven.neoforged.net/releases/") { name = "NeoForged" }
 		maven("https://maven.kikugie.dev/snapshots") { name = "KikuGie Snapshots" }
 		maven("https://maven.kikugie.dev/releases") { name = "KikuGie Releases" }
 		maven("https://maven.parchmentmc.org") { name = "ParchmentMC" }
@@ -23,14 +24,14 @@ stonecutter {
 		fun match(version: String, vararg loaders: String) =
 			loaders.forEach { version("$version-$it", version).buildscript = "build.$it.gradle.kts" }
 
-		// Supported versions, picked from the most played Fabric modpack versions on Modrinth.
+		// Supported versions, picked from the most played modpack versions on Modrinth.
 		match("26.4", "fabric")
 		match("26.3", "fabric")
 		match("26.2", "fabric")
 		match("26.1.2", "fabric")
 		match("1.21.11", "fabric")
-		match("1.21.1", "fabric")
-		match("1.20.1", "fabric")
+		match("1.21.1", "fabric", "neoforge")
+		match("1.20.1", "fabric", "forge")
 
 		vcsVersion = "26.4-fabric"
 	}

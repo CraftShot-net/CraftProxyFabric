@@ -103,8 +103,8 @@ sealed class Loader(val id: String) {
 						version = ctx.baseVersion,
 						displayURL = ctx.homepageUrl,
 						modUrl = ctx.homepageUrl,
-						logoFile = "assets/icon.png",
-						iconFile = "assets/icon.png", // NeoForge 26.2 +
+						logoFile = "assets/${ctx.modId}/icon.png",
+						iconFile = "assets/${ctx.modId}/icon.png", // NeoForge 26.2 +
 						authors = ctx.authors.joinToString(", "),
 						credits = "${ctx.authors.joinToString(", ")} Contributors: ${ctx.contributors.joinToString(", ")}",
 						description = ctx.description
@@ -112,7 +112,7 @@ sealed class Loader(val id: String) {
 				),
 				dependencies = mapOf(ctx.modId to forgeDeps),
 				mixins = listOf(ForgeMixin("${ctx.modId}.mixins.json")),
-				accessTransformers = listOf(ForgeAccessTransformer("aw/${ctx.stonecutter.current.version}.cfg"))
+				accessTransformers = emptyList()
 			)
 
 			return TOML.encodeToString(manifest)

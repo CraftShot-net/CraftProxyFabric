@@ -39,8 +39,7 @@ dev_jvm_args_mixin_debug = [
 	"-Dmixin.debug=true",
 	"-Dmixin.debug.export=true"
 ]
-entrypoints.main = ["net.craftproxy.mod.CraftProxy"]
-entrypoints.client = ["net.craftproxy.mod.client.MCTunnelClient"]
+entrypoints.client = ["net.craftproxy.mod.client.platform.FabricClient"]
 
 [[mod.pom.developers]]
 id = "timeox2k"
@@ -88,3 +87,23 @@ deps.minecraft_range = ">=26.4 <=26.4.1"
 deps.fabric-api = "0.170.0+26.4.1"
 publish.additionalVersions = ["26.4.1"]
 deps.fabric-loader = "0.20.1"
+
+# On NeoForge and Forge `deps.minecraft_range` and the loader ranges use Maven syntax.
+
+[neoforge]
+deps.devauth = "1.2.2"
+
+[neoforge."1.21.1"]
+deps.minecraft = "1.21.1"
+deps.minecraft_range = "[1.21.1]"
+deps.neoforge = "21.1.268"
+deps.neoforge_range = "[21.1,)"
+
+[forge]
+deps.devauth = "1.2.2"
+
+[forge."1.20.1"]
+deps.minecraft = "1.20.1"
+deps.minecraft_range = "[1.20.1]"
+deps.forge = "47.4.32"
+deps.forge_range = "[47.2,)"

@@ -5,7 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import net.fabricmc.loader.api.FabricLoader;
+import net.craftproxy.mod.platform.Platform;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -29,7 +29,7 @@ import java.util.function.Consumer;
  */
 public final class ClientSettings {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("craftproxy.json");
+    private static final Path FILE = Platform.configDir().resolve("craftproxy.json");
 
     /** A boolean setting; {@code key} is the JSON key and the suffix of its translation keys. */
     public enum Toggle {

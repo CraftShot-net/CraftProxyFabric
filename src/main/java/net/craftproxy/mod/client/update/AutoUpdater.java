@@ -7,9 +7,7 @@ import com.google.gson.JsonParser;
 import net.craftproxy.mod.CraftProxy;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.ClientSettings.Toggle;
-import net.fabricmc.loader.api.FabricLoader;
-import net.fabricmc.loader.api.ModContainer;
-import net.fabricmc.loader.api.metadata.ModOrigin;
+import net.craftproxy.mod.platform.Platform;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -24,7 +22,6 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -32,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Keeps the mod up to date by itself, from Modrinth only.
  * <ol>
  *     <li>On start, asks Modrinth's update endpoint for the newest release of the running jar (found by its
- *     SHA-1) for Fabric and the running Minecraft version. Nothing else is sent. Jars Modrinth does not know,
+ *     SHA-1) for the running mod loader and Minecraft version. Nothing else is sent. Jars Modrinth does not know,
  *     such as dev builds, are left alone.</li>
  *     <li>Downloads the new jar from {@code cdn.modrinth.com} into {@code config/craftproxy/update/} and checks
  *     it against the SHA-512 Modrinth lists.</li>
@@ -67,7 +64,7 @@ public final class AutoUpdater {
     /** Checks for an update once per game start, in the background. */
     public static void start() {
         if (!ClientSettings.get(Toggle.AUTO_UPDATE)) return;
-        if (FabricLoader.getInstance().isDevelopmentEnvironment()) return;
+        if (Platform.isDevelopment()) return;
         if (!STARTED.compareAndSet(false, true)) return;
 
         Thread thread = new Thread(AutoUpdater::run, "CraftProxy-Updater");
@@ -84,19 +81,16 @@ public final class AutoUpdater {
     }
 
     private static void check() throws Exception {
-        ModContainer mod = FabricLoader.getInstance().getModContainer(CraftProxy.MOD_ID).orElse(null);
-        Path currentJar = ownJar(mod);
+        Path currentJar = ownJar();
         if (currentJar == null) return;
 
         String currentSha1 = hash("SHA-1", currentJar);
-        String mcVersion = FabricLoader.getInstance().getModContainer("minecraft")
-                .map(c -> c.getMetadata().getVersion().getFriendlyString())
-                .orElse(null);
+        String mcVersion = Platform.versionOf("minecraft");
         if (mcVersion == null) return;
 
         JsonObject body = new JsonObject();
         JsonArray loaders = new JsonArray();
-        loaders.add("fabric");
+        loaders.add(Platform.LOADER);
         JsonArray gameVersions = new JsonArray();
         gameVersions.add(mcVersion);
         body.add("loaders", loaders);
@@ -105,7 +99,7 @@ public final class AutoUpdater {
         HttpResponse<String> response = CLIENT.send(
                 HttpRequest.newBuilder(URI.create(API + "/version_file/" + currentSha1 + "/update?algorithm=sha1"))
                         .timeout(REQUEST_TIMEOUT)
-                        .header("User-Agent", userAgent(mod))
+                        .header("User-Agent", userAgent())
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
                         .build(),
@@ -142,7 +136,7 @@ public final class AutoUpdater {
         cleanUpdateDir(downloaded);
 
         if (!Files.isRegularFile(downloaded) || !newSha512.equalsIgnoreCase(hash("SHA-512", downloaded))) {
-            download(mod, url, downloaded, newSha512);
+            download(url, downloaded, newSha512);
         }
 
         if (!ClientSettings.get(Toggle.AUTO_UPDATE)) return;
@@ -155,13 +149,9 @@ public final class AutoUpdater {
     }
 
     /** The jar this mod was loaded from, or {@code null} when it is not a plain jar in a folder we can write to. */
-    private static Path ownJar(ModContainer mod) {
-        if (mod == null) return null;
-        ModOrigin origin = mod.getOrigin();
-        if (origin.getKind() != ModOrigin.Kind.PATH) return null; // nested in another jar, e.g. a modpack bundle
-        List<Path> paths = origin.getPaths();
-        if (paths.size() != 1) return null;
-        Path jar = paths.get(0).toAbsolutePath();
+    private static Path ownJar() {
+        Path jar = Platform.ownFile();
+        if (jar == null) return null;
         if (!Files.isRegularFile(jar) || !jar.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) {
             return null;
         }
@@ -169,12 +159,12 @@ public final class AutoUpdater {
         return jar;
     }
 
-    private static void download(ModContainer mod, String url, Path destination, String expectedSha512) throws Exception {
+    private static void download(String url, Path destination, String expectedSha512) throws Exception {
         Path part = destination.resolveSibling(destination.getFileName() + ".part");
         HttpResponse<Path> response = CLIENT.send(
                 HttpRequest.newBuilder(URI.create(url))
                         .timeout(DOWNLOAD_TIMEOUT)
-                        .header("User-Agent", userAgent(mod))
+                        .header("User-Agent", userAgent())
                         .GET()
                         .build(),
                 HttpResponse.BodyHandlers.ofFile(part));
@@ -260,7 +250,7 @@ public final class AutoUpdater {
     }
 
     private static Path updateDir() {
-        return FabricLoader.getInstance().getConfigDir().resolve(CraftProxy.MOD_ID).resolve("update");
+        return Platform.configDir().resolve(CraftProxy.MOD_ID).resolve("update");
     }
 
     private static JsonObject primaryFile(JsonObject version) {
@@ -290,8 +280,8 @@ public final class AutoUpdater {
     }
 
     /** Modrinth asks API clients for a User-Agent that identifies them. */
-    private static String userAgent(ModContainer mod) {
-        String version = mod == null ? "unknown" : mod.getMetadata().getVersion().getFriendlyString();
-        return "craftproxy-mod/" + version + " (+https://craftproxy.net)";
+    private static String userAgent() {
+        String version = Platform.versionOf(CraftProxy.MOD_ID);
+        return "craftproxy-mod/" + (version == null ? "unknown" : version) + " (+https://craftproxy.net)";
     }
 }

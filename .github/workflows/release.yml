@@ -56,7 +56,7 @@ jobs:
           echo "✓ Tag matches version."
 
       # [mod].release_only in stonecutter.properties.toml (e.g. ["26.4"]) limits the release to
-      # those Minecraft versions; missing or empty releases every version.
+      # those Minecraft versions, on every loader they have; "1.21.1-neoforge" picks one loader. Missing or empty releases every version.
       # [mod].release_skip (e.g. ["curseforge"]) leaves out platforms: "modrinth", "curseforge".
       - name: Pick versions to release
         id: versions
@@ -87,7 +87,7 @@ jobs:
             echo "publish=publishMods" >> "$GITHUB_OUTPUT"
           else
             echo "Releasing only: $ONLY"
-            echo "build=$(for v in $ONLY; do printf ':%s-fabric:buildAndCollect ' "$v"; done)" >> "$GITHUB_OUTPUT"
+            echo "build=$(for v in $ONLY; do printf 'buildAndCollect%s ' "$v"; done)" >> "$GITHUB_OUTPUT"
             echo "publish=$(for v in $ONLY; do printf 'publish%s ' "$v"; done)" >> "$GITHUB_OUTPUT"
           fi
 
