@@ -4,6 +4,7 @@ import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.craftshot.CraftShotApi;
 import net.craftproxy.mod.client.craftshot.CraftShotApi.Post;
 import net.craftproxy.mod.client.managers.FriendManager;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiRender;
@@ -190,7 +191,7 @@ class CraftShotFeedView extends CraftShotView {
             int tw = s.font().width(labels[i]) + 14;
             boolean hovered = UiRender.inside(mx, my, tx, y + 5, tw, h - 10);
             if (hovered && !active) UiRender.roundRect(g, tx, y + 6, tw, h - 12, 4, Theme.SURFACE_HOVER);
-            Component label = Component.literal(labels[i]).withStyle(st -> st.withBold(active));
+            Component label = Component.literal(labels[i]).withStyle(st -> active ? UiFont.bold(st) : st);
             UiRender.text(g, s.font(), label, tx + (tw - s.font().width(label)) / 2, y + (h - 8) / 2,
                     active ? Theme.TEXT : hovered ? Theme.TEXT_SECONDARY : Theme.TEXT_MUTED);
             if (active) UiRender.roundRect(g, tx + 5, y + h - 3, tw - 10, 2, 1, Theme.ACCENT);

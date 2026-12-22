@@ -86,3 +86,6 @@ CC0-1.0
 
 The chat emoji are [Twemoji](https://github.com/jdecked/twemoji) (© Twitter and other contributors),
 licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+The font of the menus is [Inter](https://github.com/rsms/inter) (© The Inter Project Authors), cut down to the needed
+characters and licensed under the [SIL Open Font License 1.1](src/main/resources/assets/craftproxy/font/inter_ofl.txt).

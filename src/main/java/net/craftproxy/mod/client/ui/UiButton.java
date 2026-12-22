@@ -3,6 +3,7 @@ package net.craftproxy.mod.client.ui;
 import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
 import net.minecraft.client.Minecraft;
+import net.craftproxy.mod.client.ui.layout.Space;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
@@ -26,6 +27,7 @@ public class UiButton {
     private final Style style;
     private final Runnable onClick;
     private BooleanSupplier enabled = () -> true;
+    private BooleanSupplier active = () -> false;
     private Supplier<String> tooltip;
     private final Anim hover = new Anim();
 
@@ -52,6 +54,12 @@ public class UiButton {
 
     public UiButton enabledWhen(BooleanSupplier enabled) {
         this.enabled = enabled;
+        return this;
+    }
+
+    /** Framed while what it opens is open. */
+    public UiButton activeWhen(BooleanSupplier active) {
+        this.active = active;
         return this;
     }
 
@@ -84,12 +92,22 @@ public class UiButton {
         return w;
     }
 
+    /** Width for its content at height {@code h}; without a label the button is square. */
+    public int naturalWidth(Font font, int h) {
+        return label == null ? h : widthFor(font, label, icon);
+    }
+
     public void draw(Gfx g, Font font, int mx, int my) {
         if (!visible) return;
         boolean enabled = isEnabled();
-        boolean hovered = isHovered(mx, my);
-        float t = hover.update(enabled && hovered);
+        float t = hover.update(enabled && isHovered(mx, my));
+        paint(g, font, x, y, w, h, label, icon, style, enabled, loading, t);
+        if (active.getAsBoolean()) UiRender.roundBorder(g, x, y, w, h, Space.RADIUS_M, Theme.ACCENT);
+    }
 
+    /** Draws a button; {@code t} is how far its hover effect has faded in (0 to 1). */
+    public static void paint(Gfx g, Font font, int x, int y, int w, int h, Component label, Icon icon, Style style,
+                             boolean enabled, boolean loading, float t) {
         int bg;
         int fg;
         int border = 0;
@@ -100,11 +118,11 @@ public class UiButton {
             }
             case SUCCESS -> {
                 bg = Theme.mix(Theme.withAlpha(Theme.SUCCESS, 0x38), Theme.SUCCESS, t);
-                fg = Theme.mix(Theme.SUCCESS_HOVER, Theme.TEXT_ON_ACCENT, t);
+                fg = Theme.mix(Theme.SUCCESS_HOVER, Theme.TEXT_ON_COLOR, t);
             }
             case DANGER -> {
                 bg = Theme.mix(Theme.withAlpha(Theme.DANGER, 0x30), Theme.DANGER, t);
-                fg = Theme.mix(Theme.DANGER_HOVER, Theme.TEXT_ON_ACCENT, t);
+                fg = Theme.mix(Theme.DANGER_HOVER, Theme.TEXT_ON_COLOR, t);
             }
             case GHOST -> {
                 bg = Theme.withAlpha(Theme.SURFACE_HOVER, Math.round(255 * t));
@@ -122,7 +140,7 @@ public class UiButton {
             border = style == Style.SECONDARY ? Theme.BORDER : 0;
         }
 
-        UiRender.card(g, x, y, w, h, h >= 16 ? 3 : 2, bg, border);
+        UiRender.card(g, x, y, w, h, Space.RADIUS_M, bg, border);
 
         if (loading) {
             UiRender.spinner(g, x + w / 2, y + h / 2, fg);
@@ -132,7 +150,7 @@ public class UiButton {
         int contentW = (label != null ? font.width(label) : 0) + (icon != null ? icon.width + (label != null ? 5 : 0) : 0);
         int cx = x + (w - contentW) / 2;
         if (icon != null) {
-            icon.draw(g, cx, y + (h - icon.height + 1) / 2, 1, fg);
+            icon.drawCentered(g, cx + icon.width / 2, y + h / 2, 1, fg);
             cx += icon.width + 5;
         }
         if (label != null) {

@@ -60,7 +60,7 @@ public class UiDialog {
         int top = y + Math.round((1.0F - t) * 6);
         UiRender.shadow(g, x, top, WIDTH, h, 5, 4);
         UiRender.card(g, x, top, WIDTH, h, 5, Theme.WINDOW, Theme.BORDER_STRONG);
-        UiRender.text(g, font, title.copy().withStyle(s -> s.withBold(true)), x + 12, top + 12, Theme.TEXT);
+        UiRender.text(g, font, title.copy().withStyle(s -> UiFont.bold(s)), x + 12, top + 12, Theme.TEXT);
         for (int i = 0; i < lines.size(); i++) {
             UiRender.text(g, font, lines.get(i), x + 12, top + 28 + i * 10, Theme.TEXT_SECONDARY);
         }

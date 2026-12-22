@@ -63,7 +63,7 @@ public class ImageViewer {
         float t = Anim.easeOutCubic(appear.update(1.0F, 14.0F));
         float savedAlpha = UiRender.alpha;
         UiRender.alpha = savedAlpha * t;
-        UiRender.fill(g, 0, 0, screenW, screenH, 0xE6050608);
+        UiRender.fill(g, 0, 0, screenW, screenH, 0xE6050505);
 
         boolean multiple = urls.size() > 1;
         int areaX = multiple ? SIDE : 12;

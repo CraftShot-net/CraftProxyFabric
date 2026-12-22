@@ -7,6 +7,7 @@ import net.craftproxy.mod.client.craftshot.CraftShotApi.User;
 import net.craftproxy.mod.client.craftshot.CraftShotNotifications;
 import net.craftproxy.mod.client.images.ChatImages;
 import net.craftproxy.mod.client.ui.Icon;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiRender;
 import net.craftproxy.mod.client.utils.SkinManager;
@@ -83,7 +84,7 @@ class CraftShotNotificationsView extends CraftShotView {
     private Component message(Notification n) {
         List<User> actors = n.actors() == null ? List.of() : n.actors();
         String first = actors.isEmpty() ? "?" : actors.get(0).username();
-        Component name = Component.literal(first).withStyle(st -> st.withBold(true));
+        Component name = Component.literal(first).withStyle(st -> UiFont.bold(st));
         String type = n.type() == null ? "system" : n.type();
         Component who = actors.size() > 1 || n.others() > 0
                 ? CraftShotScreen.tr("inbox.and_others", name, Math.max(n.others(), actors.size() - 1))

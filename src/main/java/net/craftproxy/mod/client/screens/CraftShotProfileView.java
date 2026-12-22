@@ -9,6 +9,7 @@ import net.craftproxy.mod.client.craftshot.CraftShotApi.User;
 import net.craftproxy.mod.client.images.ChatImages;
 import net.craftproxy.mod.client.ui.ContextMenu;
 import net.craftproxy.mod.client.ui.Icon;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiRender;
@@ -201,7 +202,7 @@ class CraftShotProfileView extends CraftShotView {
         int tw = x + w - tx;
         int cy = y + 6;
         // Name + verified
-        Component name = Component.literal(profile.user.username()).withStyle(st -> st.withBold(true));
+        Component name = Component.literal(profile.user.username()).withStyle(st -> UiFont.bold(st));
         UiRender.text(g, s.font(), name, tx, cy, Theme.TEXT);
         int after = tx + s.font().width(name) + 4;
         if (profile.verified) {
@@ -345,10 +346,10 @@ class CraftShotProfileView extends CraftShotView {
     private int count(Gfx g, int x, int y, int value, String key, String list, int mx, int my) {
         String number = CraftShotScreen.compact(value);
         String label = CraftShotScreen.trs(key);
-        int nw = s.font().width(Component.literal(number).withStyle(st -> st.withBold(true)));
+        int nw = s.font().width(Component.literal(number).withStyle(st -> UiFont.bold(st)));
         int w = nw + 3 + s.font().width(label);
         boolean hovered = list != null && UiRender.inside(mx, my, x, y - 1, w, 10);
-        UiRender.text(g, s.font(), Component.literal(number).withStyle(st -> st.withBold(true)), x, y, Theme.TEXT);
+        UiRender.text(g, s.font(), Component.literal(number).withStyle(st -> UiFont.bold(st)), x, y, Theme.TEXT);
         UiRender.text(g, s.font(), label, x + nw + 3, y, hovered ? Theme.TEXT : Theme.TEXT_MUTED);
         if (list != null) {
             String title = CraftShotScreen.trs("people." + list, profile.user.username());
@@ -478,7 +479,7 @@ class CraftShotProfileView extends CraftShotView {
         if (!post.images().isEmpty()) {
             CraftShotApi.Image image = post.images().get(0);
             ChatImages.Handle handle = ChatImages.remote(image.thumb(), Math.min(ChatImages.MAX_SIDE, size * s.guiScale() * 2));
-            UiRender.fill(g, x, y, x + size, y + size, 0xFF0B0D11);
+            UiRender.fill(g, x, y, x + size, y + size, 0xFF0A0A0A);
             if (handle.ready()) UiRender.imageCover(g, handle.texture(), handle.width(), handle.height(), x, y, size, size);
             else UiRender.spinner(g, x + size / 2, y + size / 2, Theme.TEXT_MUTED);
             if (post.images().size() > 1) Icon.GRID.draw(g, x + size - 12, y + 4, 1, Theme.TEXT);

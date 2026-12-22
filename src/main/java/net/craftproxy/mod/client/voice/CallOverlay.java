@@ -6,6 +6,7 @@ import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.managers.FriendManager;
 import net.craftproxy.mod.client.ui.Icon;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiRender;
 import net.craftproxy.mod.client.utils.SkinManager;
@@ -48,7 +49,7 @@ public final class CallOverlay {
     public static void draw(Gfx g) {
         if (!ClientSettings.get(ClientSettings.Toggle.CALL_OVERLAY)) return;
         Minecraft mc = Minecraft.getInstance();
-        Font font = mc.font;
+        Font font = UiFont.get();
         int x = 4;
         int y = 4;
 
@@ -62,7 +63,7 @@ public final class CallOverlay {
             boolean blink = (System.currentTimeMillis() / 600) % 2 == 0;
             if (blink) UiRender.roundRect(g, x + 1, y + 1, HEAD + 4, HEAD + 4, 2, Theme.ACCENT);
             UiRender.head(g, SkinManager.getSkin(ring.callerName(), ring.callerUuid()).get().texture(), x + 3, y + 3, HEAD, 0xFF000000);
-            g.text(font, text, x + HEAD + 8, y + 5, Theme.TEXT, true);
+            g.text(font, text, x + HEAD + 8, y + 5, Theme.TEXT, false);
             y += ROW + 6;
         }
 
@@ -76,7 +77,7 @@ public final class CallOverlay {
                 : Calls.waitingForAnswer() && call.members().size() <= 1 ? I18n.get("screen.craftproxy.social.call.ringing")
                 : null;
         Icon.PHONE.draw(g, x + 2, y + 1, 1, state == null ? Theme.SUCCESS : Theme.WARNING);
-        g.text(font, state == null ? title : title + " · " + state, x + 12, y, state == null ? Theme.TEXT_SECONDARY : Theme.WARNING, true);
+        g.text(font, state == null ? title : title + " · " + state, x + 12, y, state == null ? Theme.TEXT_SECONDARY : Theme.WARNING, false);
         y += 11;
         if (call == null) return;
 
@@ -92,7 +93,7 @@ public final class CallOverlay {
             UiRender.roundRect(g, x, y, w, ROW, 3, speaking ? 0xC0103020 : 0x90000000);
             if (speaking) UiRender.roundRect(g, x + 1, y + 1, HEAD + 2, HEAD + 2, 2, Theme.SUCCESS);
             UiRender.head(g, SkinManager.getSkin(name, who[1]).get().texture(), x + 2, y + 2, HEAD, 0xFF000000);
-            g.text(font, name, x + HEAD + 6, y + 4, speaking ? 0xFFFFFFFF : Theme.TEXT_SECONDARY, true);
+            g.text(font, name, x + HEAD + 6, y + 4, speaking ? 0xFFFFFFFF : Theme.TEXT_SECONDARY, false);
             if (me && (call.muted() || call.deafened())) {
                 int ix = x + w - 11;
                 Icon icon = call.deafened() ? Icon.HEADPHONES : Icon.MIC;
@@ -102,7 +103,7 @@ public final class CallOverlay {
             y += ROW + 2;
         }
         if (call.micError() != null) {
-            g.text(font, I18n.get("screen.craftproxy.social.call.no_mic"), x, y + 1, Theme.DANGER_HOVER, true);
+            g.text(font, I18n.get("screen.craftproxy.social.call.no_mic"), x, y + 1, Theme.DANGER_HOVER, false);
         }
     }
 }

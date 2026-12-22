@@ -3,7 +3,6 @@ package net.craftproxy.mod.client.screens;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.mojang.blaze3d.platform.InputConstants;
-import net.craftproxy.mod.CraftProxy;
 import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.compat.SkinData;
@@ -11,8 +10,6 @@ import net.craftproxy.mod.client.dto.MyCosmeticsResponseDto.PlayerCosmeticEntryD
 import net.craftproxy.mod.client.gui.WardrobePreviewWidget;
 import net.craftproxy.mod.client.managers.CapeManager;
 import net.craftproxy.mod.client.managers.WardrobeManager;
-import net.craftproxy.mod.client.ui.Anim;
-import net.craftproxy.mod.client.ui.Hits;
 import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.ui.ScrollArea;
 import net.craftproxy.mod.client.ui.Theme;
@@ -21,6 +18,9 @@ import net.craftproxy.mod.client.ui.UiRender;
 import net.craftproxy.mod.client.ui.UiScreen;
 import net.craftproxy.mod.client.ui.UiTextField;
 import net.craftproxy.mod.client.utils.SkinManager;
+import net.craftproxy.mod.client.ui.layout.NavList;
+import net.craftproxy.mod.client.ui.layout.Node;
+import net.craftproxy.mod.client.ui.layout.Space;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
@@ -34,13 +34,14 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import static net.craftproxy.mod.client.ui.layout.Nodes.*;
+
 /**
  * Wardrobe: category sidebar, large interactive 3D preview and a grid of owned cosmetics.
  * Hovering a cape previews it on the model; clicking a card equips or unequips it.
  */
 public class WardrobeScreen extends UiScreen {
     private static final String TRANSLATION_PREFIX = "screen.craftproxy.wardrobe.";
-    private static final Identifier WARDROBE_ICON = CraftProxy.id("textures/gui/icon_wardrobe.png");
     private static final String ALL = "all";
 
     private static WardrobeScreen INSTANCE;
@@ -52,7 +53,6 @@ public class WardrobeScreen extends UiScreen {
         return INSTANCE;
     }
 
-    private static final int CATEGORY_H = 22;
     private static final int CARD_H = 94;
     private static final int CARD_GAP = 6;
     private static final int MIN_CARD_W = 72;
@@ -81,9 +81,7 @@ public class WardrobeScreen extends UiScreen {
     private UiTextField codeField;
     private UiButton redeemButton;
     private final ScrollArea gridScroll = new ScrollArea();
-    private final Hits hits = new Hits();
-    private final Anim.Group<String> hover = new Anim.Group<>();
-    private final Anim categoryIndicator = new Anim();
+    private final NavList<String> nav = new NavList<>();
 
     private WardrobeScreen() {
         super(tr("title"));
@@ -121,20 +119,16 @@ public class WardrobeScreen extends UiScreen {
         this.gridW = wx + ww - 10 - gridX;
         this.gridH = previewH;
 
-        closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, () -> ClientCompat.setScreen(null))
-                .bounds(wx + ww - 24, wy + 6, 18, 18);
-        settingsButton = UiButton.icon(Icon.GEAR, UiButton.Style.GHOST, Component.translatable("screen.craftproxy.settings.open").getString(), SettingsScreen::open)
-                .bounds(closeButton.x - 22, wy + 6, 18, 18);
+        closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, () -> ClientCompat.setScreen(null));
+        settingsButton = UiButton.icon(Icon.GEAR, UiButton.Style.GHOST, Component.translatable("screen.craftproxy.settings.open").getString(), SettingsScreen::open);
 
         // Promo code box at the bottom of the category sidebar.
         String code = codeField != null ? codeField.getValue() : "";
         codeField = new UiTextField(this.font, 64, tr("redeem.hint"), null);
         codeField.setValue(code);
-        codeField.setBounds(wx + 6, wy + wh - 48, catW - 12, 18);
         this.addRenderableWidget(codeField.box);
         redeemButton = new UiButton(tr("redeem.button"), null, UiButton.Style.PRIMARY, this::redeemCode)
-                .enabledWhen(() -> WardrobeManager.isInitialized() && !codeField.getValue().isBlank())
-                .bounds(wx + 6, wy + wh - 26, catW - 12, 18);
+                .enabledWhen(() -> WardrobeManager.isInitialized() && !codeField.getValue().isBlank());
 
         if (this.previewWidget != null) {
             this.removeWidget(this.previewWidget);
@@ -373,11 +367,13 @@ public class WardrobeScreen extends UiScreen {
 
     @Override
     protected void drawBackdrop(Gfx g, int mx, int my) {
-        hits.clear();
         hoveredCosmetic = null;
         drawWindow(g, wx, wy, ww, wh);
-        drawHeader(g, mx, my);
-        drawCategories(g, mx, my);
+        int equipped = (int) cosmetics.stream().filter(PlayerCosmeticEntryDto::equipped).count();
+        drawHeader(wx, wy, ww, null, Icon.HANGER, tr("header"), 0,
+                trs(cosmetics.size() == 1 ? "summary.one" : "summary", cosmetics.size(), equipped), settingsButton, closeButton);
+        UiRender.verticalDivider(g, wx + catW, headerBottom, wy + wh - 1, Theme.BORDER);
+        sidebar().draw(ui, wx, headerBottom, catW, wy + wh - headerBottom);
         drawPreviewPanel(g);
         drawGrid(g, mx, my);
     }
@@ -387,77 +383,23 @@ public class WardrobeScreen extends UiScreen {
         drawPreviewCaption(g);
     }
 
-    private void drawHeader(Gfx g, int mx, int my) {
-        g.blit(WARDROBE_ICON, wx + 10, wy + 7, 0.0F, 0.0F, 16, 16, 16, 16, 16, 16);
-        Component title = tr("header").withStyle(s -> s.withBold(true));
-        UiRender.text(g, this.font, title, wx + 32, wy + 11, Theme.TEXT);
-        int equipped = 0;
-        for (PlayerCosmeticEntryDto c : cosmetics) if (c.equipped()) equipped++;
-        String summary = trs(cosmetics.size() == 1 ? "summary.one" : "summary", cosmetics.size(), equipped);
-        int sx = wx + 32 + this.font.width(title) + 8;
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, summary, settingsButton.x - sx - 8), sx, wy + 11, Theme.TEXT_MUTED);
-        drawButton(g, settingsButton, mx, my);
-        drawButton(g, closeButton, mx, my);
-        UiRender.divider(g, wx + 1, wx + ww - 1, headerBottom - 1, Theme.BORDER);
-    }
-
-    private void drawCategories(Gfx g, int mx, int my) {
-        int top = headerBottom;
-        int bottom = wy + wh - 1;
-        UiRender.roundRect(g, wx + 1, top, catW - 1, bottom - top, 5, Theme.SIDEBAR);
-        UiRender.fill(g, wx + 1, top, wx + catW, top + 6, Theme.SIDEBAR);
-        UiRender.fill(g, wx + catW - 6, top, wx + catW, bottom, Theme.SIDEBAR);
-        UiRender.fill(g, wx + catW, top, wx + catW + 1, bottom, Theme.BORDER);
-
-        UiRender.text(g, this.font, trs("categories").toUpperCase(Locale.ROOT), wx + 10, top + 10, Theme.TEXT_MUTED);
-
-        int x = wx + 6;
-        int w = catW - 12;
-        int y = top + 24;
-        int index = 0;
-        int activeIndex = 0;
-        for (Map.Entry<String, Integer> entry : categories().entrySet()) {
-            String category = entry.getKey();
-            boolean active = category.equals(activeCategory);
-            if (active) activeIndex = index;
-            boolean hovered = UiRender.inside(mx, my, x, y, w, CATEGORY_H - 2);
-            float t = hover.update("cat:" + category, hovered && !active);
-            if (!active && t > 0.01F) UiRender.roundRect(g, x, y, w, CATEGORY_H - 2, 4, Theme.mix(Theme.SIDEBAR, Theme.SURFACE_HOVER, t));
-            y += CATEGORY_H;
-            index++;
-        }
-
-        // Selection highlight slides between categories.
-        float indicator = categoryIndicator.update(activeIndex, 18.0F);
-        int iy = top + 24 + Math.round(indicator * CATEGORY_H);
-        UiRender.roundRect(g, x, iy, w, CATEGORY_H - 2, 4, Theme.SURFACE_ACTIVE);
-        UiRender.roundRect(g, x, iy + 5, 2, CATEGORY_H - 12, 1, Theme.ACCENT);
-
-        y = top + 24;
-        for (Map.Entry<String, Integer> entry : categories().entrySet()) {
-            String category = entry.getKey();
-            boolean active = category.equals(activeCategory);
-            int fg = active ? Theme.TEXT : Theme.TEXT_SECONDARY;
-            categoryIcon(category).drawCentered(g, x + 11, y + (CATEGORY_H - 2) / 2, 1, active ? Theme.ACCENT_HOVER : Theme.TEXT_MUTED);
-            String count = Integer.toString(entry.getValue());
-            int countW = this.font.width(count);
-            UiRender.text(g, this.font, UiRender.ellipsize(this.font, categoryLabel(category), w - 30 - countW - 6), x + 21, y + 6, fg);
-            UiRender.textRight(g, this.font, count, x + w - 6, y + 6, Theme.TEXT_MUTED);
-            hits.add(x, y, w, CATEGORY_H - 2, () -> {
-                if (!category.equals(activeCategory)) {
-                    UiButton.playClick();
+    /** Categories with their counts, and the promo code box below. */
+    private Node sidebar() {
+        List<NavList.Item<String>> items = new ArrayList<>();
+        categories().forEach((category, count) -> items.add(new NavList.Item<>(category, categoryIcon(category), categoryLabel(category),
+                Integer.toString(count), 0, false, null)));
+        redeemButton.loading = redeeming;
+        return column(
+                column(text(tr("categories")).muted()).pad(Space.S, Space.XS, 0, 0),
+                nav.node(items, activeCategory, category -> {
+                    if (category.equals(activeCategory)) return;
                     activeCategory = category;
                     gridScroll.scrollToTop();
-                }
-            });
-            y += CATEGORY_H;
-        }
-
-        UiRender.divider(g, wx + 6, wx + catW - 6, codeField.y - 18, Theme.BORDER);
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, trs("redeem.title").toUpperCase(Locale.ROOT), catW - 16), wx + 10, codeField.y - 11, Theme.TEXT_MUTED);
-        codeField.draw(g, mx, my);
-        redeemButton.loading = redeeming;
-        drawButton(g, redeemButton, mx, my);
+                }).grow(),
+                divider(),
+                column(text(tr("redeem.title")).muted()).pad(Space.S, 0, 0, 0),
+                field(codeField, 18, null),
+                button(redeemButton, 18)).gap(Space.S + Space.XS).pad(Space.S + Space.XS, Space.M, Space.S + Space.XS, Space.M);
     }
 
     private void drawPreviewPanel(Gfx g) {
@@ -494,31 +436,31 @@ public class WardrobeScreen extends UiScreen {
             value = equippedCape != null ? formatCosmeticName(equippedCape.cosmeticId()) : trs("preview.none");
             valueColor = equippedCape != null ? Theme.TEXT : Theme.TEXT_MUTED;
         }
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, label.toUpperCase(Locale.ROOT), w), x, y, Theme.TEXT_MUTED);
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, value, w), x, y + 11, valueColor);
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, trs("preview.hint"), w), x, y + 24, Theme.withAlpha(Theme.TEXT_MUTED, 0xA0));
+        ui.draw(column(
+                text(label).muted(),
+                text(value).color(valueColor),
+                text(trs("preview.hint")).color(Theme.withAlpha(Theme.TEXT_MUTED, 0xA0))).gap(Space.S), x, y, w);
     }
 
     private void drawGrid(Gfx g, int mx, int my) {
         List<PlayerCosmeticEntryDto> items = filtered();
-        Component title = Component.literal(categoryLabel(activeCategory)).withStyle(s -> s.withBold(true));
-        UiRender.text(g, this.font, title, gridX + 2, gridY + 2, Theme.TEXT);
-        UiRender.text(g, this.font, trs(items.size() == 1 ? "count.one" : "count", items.size()), gridX + 2 + this.font.width(title) + 6, gridY + 2, Theme.TEXT_MUTED);
+        ui.draw(row(text(categoryLabel(activeCategory)).bold(), text(trs(items.size() == 1 ? "count.one" : "count", items.size())).muted().grow())
+                .pad(Space.XS, Space.XS), gridX, gridY, gridW);
 
         int top = gridY + 16;
         gridScroll.setBounds(gridX, top, gridW, gridY + gridH - top);
 
         if (!WardrobeManager.isInitialized()) {
-            drawGridEmpty(g, Icon.INFO, trs("empty.not_connected"), null);
+            drawGridEmpty(Icon.INFO, trs("empty.not_connected"), null);
             return;
         }
         if (items.isEmpty()) {
             if (loading) {
                 UiRender.spinner(g, gridX + gridW / 2, top + (gridScroll.h) / 2, Theme.TEXT_SECONDARY);
             } else if (cosmetics.isEmpty()) {
-                drawGridEmpty(g, Icon.SPARKLE, trs("empty"), trs("empty.subtitle"));
+                drawGridEmpty(Icon.SPARKLE, trs("empty"), trs("empty.subtitle"));
             } else {
-                drawGridEmpty(g, categoryIcon(activeCategory), trs("empty.category", categoryLabel(activeCategory)), null);
+                drawGridEmpty(categoryIcon(activeCategory), trs("empty.category", categoryLabel(activeCategory)), null);
             }
             return;
         }
@@ -545,15 +487,8 @@ public class WardrobeScreen extends UiScreen {
         gridScroll.end(g, mx, my);
     }
 
-    private void drawGridEmpty(Gfx g, Icon icon, String title, String subtitle) {
-        int cx = gridX + gridW / 2;
-        int cy = gridScroll.y + gridScroll.h / 2 - 10;
-        UiRender.roundRect(g, cx - 18, cy - 38, 36, 36, 8, Theme.SURFACE);
-        icon.drawCentered(g, cx, cy - 20, 3, Theme.TEXT_MUTED);
-        UiRender.textCentered(g, this.font, UiRender.ellipsize(this.font, title, gridW - 10), cx, cy + 6, Theme.TEXT_SECONDARY);
-        if (subtitle != null) {
-            UiRender.textCentered(g, this.font, UiRender.ellipsize(this.font, subtitle, gridW - 10), cx, cy + 18, Theme.TEXT_MUTED);
-        }
+    private void drawGridEmpty(Icon icon, String title, String subtitle) {
+        emptyState(icon, title, subtitle, null).draw(ui, gridX, gridScroll.y, gridW, gridScroll.h);
     }
 
     private void drawCard(Gfx g, PlayerCosmeticEntryDto cosmetic, int x, int y, int w, boolean hovered) {
@@ -574,7 +509,7 @@ public class WardrobeScreen extends UiScreen {
         int thumbY = cy + 4;
         int thumbW = w - 8;
         int thumbH = 56;
-        UiRender.roundRect(g, thumbX, thumbY, thumbW, thumbH, 3, Theme.mix(0xFF141821, 0xFF181D28, t));
+        UiRender.roundRect(g, thumbX, thumbY, thumbW, thumbH, 3, Theme.mix(0xFF101010, 0xFF181818, t));
         g.fillGradient(thumbX, thumbY + thumbH / 2, thumbX + thumbW, thumbY + thumbH - 2, 0x00000000, 0x30000000);
         Identifier texture = isCape(cosmetic) ? CapeManager.getLoadedTexture(cosmetic.cosmeticId()) : null;
         if (texture != null) {
@@ -636,7 +571,6 @@ public class WardrobeScreen extends UiScreen {
     protected boolean onMouseClicked(double mx, double my, int button) {
         if (button != 0) return false;
         if (gridScroll.mouseClicked(mx, my)) return true;
-        if (closeButton.click(mx, my) || settingsButton.click(mx, my) || redeemButton.click(mx, my)) return true;
         if (clickField(codeField, mx, my)) return true;
         return hits.click(mx, my, button);
     }

@@ -4,13 +4,13 @@ import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.ui.Anim;
 import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.ui.Theme;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.UiRender;
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 //?} else {
 //import net.minecraft.client.gui.GuiGraphics;
 //?}
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
@@ -71,22 +71,16 @@ public class LabeledButton extends Button {
     *///?}
 
     private void draw(Gfx g) {
-        Font font = Minecraft.getInstance().font;
+        Font font = UiFont.get();
         float t = hover.update(this.active && (this.isHovered() || this.isFocused()));
         int x = getX();
         int y = getY();
         int w = getWidth();
         int h = getHeight();
 
-        int bg = this.active ? Theme.mix(0xD0111318, 0xF01E2330, t) : 0x90111318;
-        int border = this.active ? Theme.mix(Theme.withAlpha(Theme.BORDER_STRONG, 0xC0), Theme.ACCENT, t) : 0x50343A47;
-        UiRender.card(g, x, y, w, h, 4, bg, border);
-
-        // Accent bar on the left grows in while hovered.
-        if (t > 0.01F) {
-            int barH = Math.round((h - 8) * t);
-            UiRender.roundRect(g, x + 2, y + (h - barH) / 2, 2, barH, 1, Theme.ACCENT);
-        }
+        int bg = this.active ? Theme.mix(0xD00A0A0A, 0xF0262626, t) : 0x900A0A0A;
+        int border = this.active ? Theme.mix(Theme.withAlpha(Theme.BORDER_STRONG, 0xC0), Theme.ACCENT, t) : 0x503A3A3A;
+        UiRender.card(g, x, y, w, h, 5, bg, border);
 
         int fg = this.active ? Theme.mix(Theme.TEXT_SECONDARY, Theme.TEXT, t) : Theme.TEXT_MUTED;
         int iconX = x + w - 8 - ICON_SIZE;
@@ -99,7 +93,7 @@ public class LabeledButton extends Button {
             glyph.drawCentered(g, iconX + ICON_SIZE / 2, iconY + ICON_SIZE / 2, scale, fg);
         } else if (icon != null) {
             g.blit(icon, iconX, iconY, 0.0F, 0.0F, ICON_SIZE, ICON_SIZE, 16, 16, 16, 16);
-            if (!this.active) UiRender.fill(g, iconX, iconY, iconX + ICON_SIZE, iconY + ICON_SIZE, 0x99111318);
+            if (!this.active) UiRender.fill(g, iconX, iconY, iconX + ICON_SIZE, iconY + ICON_SIZE, 0x990A0A0A);
         }
 
         if (this.active) {

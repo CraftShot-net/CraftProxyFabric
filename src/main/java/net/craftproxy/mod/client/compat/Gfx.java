@@ -1,5 +1,6 @@
 package net.craftproxy.mod.client.compat;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -114,6 +115,46 @@ public final class Gfx {
         //?} else {
         /*RenderSystem.enableBlend();
         raw.blit(texture, x, y, w, h, u, v, regionW, regionH, texW, texH);
+        *///?}
+    }
+
+    // --- Drawing in screen pixels ---
+
+    /** Screen pixels per GUI unit. */
+    public static int pixelScale() {
+        return Math.max(1, (int) Math.round((double) Minecraft.getInstance().getWindow().getGuiScale()));
+    }
+
+    /** Until {@link #popPixels}, coordinates are screen pixels: GUI coordinates times {@code scale}. */
+    public void pushPixels(int scale) {
+        //? if >=1.21.6 {
+        raw.pose().pushMatrix();
+        raw.pose().scale(1.0F / scale, 1.0F / scale);
+        //?} else {
+        /*raw.pose().pushPose();
+        raw.pose().scale(1.0F / scale, 1.0F / scale, 1.0F);
+        *///?}
+    }
+
+    public void popPixels() {
+        //? if >=1.21.6 {
+        raw.pose().popMatrix();
+        //?} else {
+        //raw.pose().popPose();
+        //?}
+    }
+
+    /** Draws a region of a square texture unscaled, multiplied with {@code color}. */
+    public void blitTinted(Identifier texture, int x, int y, int u, int v, int w, int h, int texSize, int color) {
+        //? if >=26.4 {
+        raw.blit(GuiPipeline.TEXTURED, texture, x, y, u, v, w, h, w, h, texSize, texSize, color);
+        //?} else if >=1.21.6 {
+        //raw.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, u, v, w, h, w, h, texSize, texSize, color);
+        //?} else {
+        /*RenderSystem.enableBlend();
+        raw.setColor(((color >> 16) & 0xFF) / 255.0F, ((color >> 8) & 0xFF) / 255.0F, (color & 0xFF) / 255.0F, (color >>> 24) / 255.0F);
+        raw.blit(texture, x, y, w, h, u, v, w, h, texSize, texSize);
+        raw.setColor(1.0F, 1.0F, 1.0F, 1.0F);
         *///?}
     }
 }

@@ -3,7 +3,13 @@ package net.craftproxy.mod.client.ui;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
+import net.craftproxy.mod.client.ui.layout.Box;
+import net.craftproxy.mod.client.ui.layout.Node;
+import net.craftproxy.mod.client.ui.layout.Nodes;
+import net.craftproxy.mod.client.ui.layout.Space;
+import net.craftproxy.mod.client.ui.layout.Ui;
 import net.craftproxy.mod.client.utils.InputActivity;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -31,6 +37,17 @@ import java.util.List;
 public abstract class UiScreen extends Screen {
     private static final long OPEN_FADE_MS = 160L;
     private static final long NOTICE_MS = 3200L;
+    /** Side length of the square buttons in a window header. */
+    protected static final int HEADER_BUTTON = 18;
+
+    /** Hides the vanilla font of {@link Screen}, so every CraftProxy screen measures and draws with {@link UiFont}. */
+    public final Font font = UiFont.get();
+
+    /** Click targets of the current frame. */
+    public final Hits hits = new Hits();
+    public final Anim.Group<String> hover = new Anim.Group<>();
+    /** Draws the nodes of {@link net.craftproxy.mod.client.ui.layout.Nodes}. */
+    public final Ui ui = new Ui(font, hits, hover, this::showTooltip);
 
     private long openedAtMillis = System.currentTimeMillis();
     private ContextMenu contextMenu;
@@ -134,12 +151,12 @@ public abstract class UiScreen extends Screen {
 
     // --- Toolkit helpers ---
 
-    protected void openContextMenu(ContextMenu menu, int mouseX, int mouseY) {
+    public void openContextMenu(ContextMenu menu, int mouseX, int mouseY) {
         menu.open(this.font, mouseX, mouseY, this.width, this.height);
         this.contextMenu = menu;
     }
 
-    protected void openDialog(UiDialog dialog) {
+    public void openDialog(UiDialog dialog) {
         this.dialog = dialog;
     }
 
@@ -148,7 +165,7 @@ public abstract class UiScreen extends Screen {
     }
 
     /** Shows a tooltip for the current frame. */
-    protected void showTooltip(String... lines) {
+    public void showTooltip(String... lines) {
         tooltip.clear();
         for (String line : lines) {
             if (line != null && !line.isEmpty()) tooltip.add(line);
@@ -156,14 +173,14 @@ public abstract class UiScreen extends Screen {
     }
 
     /** Draws a toolkit button and registers its tooltip while hovered. */
-    protected void drawButton(Gfx g, UiButton button, int mouseX, int mouseY) {
+    public void drawButton(Gfx g, UiButton button, int mouseX, int mouseY) {
         button.draw(g, this.font, mouseX, mouseY);
         String tip = button.hoveredTooltip(mouseX, mouseY);
         if (tip != null) showTooltip(tip);
     }
 
     /** Short status message shown as a pill near the bottom of the screen. */
-    protected void showNotice(Component text, Icon icon, int color) {
+    public void showNotice(Component text, Icon icon, int color) {
         this.noticeText = text;
         this.noticeIcon = icon;
         this.noticeColor = color;
@@ -171,7 +188,7 @@ public abstract class UiScreen extends Screen {
     }
 
     /** Focuses the field when its frame (outside the edit box itself) is clicked. */
-    protected boolean clickField(UiTextField field, double mouseX, double mouseY) {
+    public boolean clickField(UiTextField field, double mouseX, double mouseY) {
         if (!field.contains(mouseX, mouseY)) return false;
         if (!field.box.isMouseOver(mouseX, mouseY)) {
             this.setFocused(field.box);
@@ -180,10 +197,33 @@ public abstract class UiScreen extends Screen {
         return false;
     }
 
+    /** Adds {@code fresh}, with the text of the field it replaces when the window was resized ({@code null} at first). */
+    public UiTextField addField(UiTextField old, UiTextField fresh) {
+        if (old != null) fresh.setValue(old.getValue());
+        this.addRenderableWidget(fresh.box);
+        return fresh;
+    }
+
+    /**
+     * Header line of a window: optional buttons on the left, icon, title and a short summary, buttons on the right.
+     *
+     * @param dotColor status dot before the summary, 0 for none
+     */
+    protected void drawHeader(int x, int y, int w, UiButton leading, Icon icon, Component title, int dotColor, String summary,
+                              UiButton... buttons) {
+        Box right = Nodes.row().gap(Space.S);
+        for (UiButton button : buttons) right.add(Nodes.button(button, HEADER_BUTTON));
+        Node status = Nodes.row(dotColor == 0 ? null : Nodes.dot(dotColor), Nodes.text(summary).muted().grow()).gap(Space.S).grow();
+        ui.draw(Nodes.row(leading == null ? null : Nodes.button(leading, HEADER_BUTTON),
+                        Nodes.icon(icon, Theme.TEXT), Nodes.text(title).bold(), status, right)
+                .pad(leading == null ? Space.L : Space.M, 0, Space.M, 0).minHeight(Theme.HEADER_HEIGHT), x, y, w);
+        UiRender.divider(ui.g, x + 1, x + w - 1, y + Theme.HEADER_HEIGHT - 1, Theme.BORDER);
+    }
+
     /** Window frame with soft shadow. */
     protected void drawWindow(Gfx g, int x, int y, int w, int h) {
-        UiRender.shadow(g, x, y, w, h, 6, 5);
-        UiRender.card(g, x, y, w, h, 6, Theme.WINDOW, Theme.BORDER);
+        UiRender.shadow(g, x, y, w, h, Space.RADIUS_XL, 6);
+        UiRender.card(g, x, y, w, h, Space.RADIUS_XL, Theme.WINDOW, Theme.BORDER);
     }
 
     // --- Rendering ---
@@ -198,10 +238,14 @@ public abstract class UiScreen extends Screen {
         // What lies under a floating foreground panel must not react to the mouse (hover, tooltips)
         boolean covered = !blocked && foregroundContains(mouseX, mouseY);
         UiRender.fill(g, 0, 0, this.width, this.height, Theme.SCRIM);
-        drawBackdrop(g, covered ? -10000 : hoverX, covered ? -10000 : hoverY);
+        int backdropX = covered ? -10000 : hoverX, backdropY = covered ? -10000 : hoverY;
+        hits.clear();
+        ui.begin(g, backdropX, backdropY);
+        drawBackdrop(g, backdropX, backdropY);
     }
 
     private void endFrame(Gfx g, int mouseX, int mouseY) {
+        ui.begin(g, hoverX, hoverY);
         drawForeground(g, hoverX, hoverY);
         drawOverlay(g, mouseX, mouseY);
         drawNotice(g);
@@ -238,7 +282,7 @@ public abstract class UiScreen extends Screen {
         int x = Math.min(noticeCenterX() - w / 2, noticeMaxRight() - w);
         int y = noticeY() - h / 2 + Math.round((1.0F - in) * 6);
         UiRender.shadow(g, x, y, w, h, 5, 3);
-        UiRender.card(g, x, y, w, h, 5, 0xF5181B22, Theme.withAlpha(noticeColor, 0x90));
+        UiRender.card(g, x, y, w, h, 5, 0xF5141414, Theme.withAlpha(noticeColor, 0x90));
         if (noticeIcon != null) {
             noticeIcon.draw(g, x + 9, y + (h - noticeIcon.height) / 2, 1, noticeColor);
         }

@@ -23,6 +23,7 @@ import net.craftproxy.mod.client.screenshots.ScreenshotFiles;
 import net.craftproxy.mod.client.screenshots.ScreenshotFiles.Shot;
 import net.craftproxy.mod.client.ui.Hits;
 import net.craftproxy.mod.client.ui.Icon;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiDialog;
@@ -67,7 +68,7 @@ final class ScreenshotEditor {
     private static final int SIDE = 12;
     private static final int TILE = 20;
     private static final int[] COLORS = {
-            0xFFFFFFFF, 0xFF15171C, 0xFFEF4F5A, 0xFFF5A524, 0xFFFFE14D, 0xFF34C47C, 0xFF4FA8FA, 0xFFB36BFF};
+            0xFFFFFFFF, 0xFF141414, 0xFFEF4F5A, 0xFFF5A524, 0xFFFFE14D, 0xFF34C47C, 0xFF4FA8FA, 0xFFB36BFF};
     private static final int[] HIGHLIGHT_COLORS = {0x70FFE14D, 0x7034C47C, 0x70FF5FA2, 0x704FA8FA, 0x70F5A524};
     /** Brush diameters in GUI pixels at the moment the stroke starts. */
     private static final int[] BRUSH_SIZES = {2, 5, 10};
@@ -537,7 +538,7 @@ final class ScreenshotEditor {
 
     void draw(Gfx g, int mx, int my, int width, int height) {
         hits.clear();
-        UiRender.fill(g, 0, 0, width, height, 0xF0050608);
+        UiRender.fill(g, 0, 0, width, height, 0xF0050505);
         int areaY = ScreenshotsScreen.VIEW_TOP;
         int areaH = height - ScreenshotsScreen.VIEW_TOP - ScreenshotsScreen.VIEW_BOTTOM;
         int toolbarW = toolbarWidth(areaH);
@@ -624,7 +625,7 @@ final class ScreenshotEditor {
     private void drawTopBar(Gfx g, int mx, int my, int width) {
         int cancelW = UiButton.widthFor(font(), ScreenshotsScreen.tr("editor.cancel"), Icon.CLOSE);
         cancelButton.bounds(6, 6, cancelW, 18);
-        screen.button(g, cancelButton, mx, my);
+        screen.drawButton(g, cancelButton, mx, my);
 
         int saveW = Math.max(70, UiButton.widthFor(font(), ScreenshotsScreen.tr("editor.save"), Icon.SAVE));
         int overwriteW = UiButton.widthFor(font(), ScreenshotsScreen.tr("editor.overwrite"), null);
@@ -633,10 +634,10 @@ final class ScreenshotEditor {
         overwriteButton.bounds(saveButton.x - 6 - overwriteW, 6, overwriteW, 18);
         resetButton.bounds(overwriteButton.x - 14 - 18, 6, 18, 18);
         undoButton.bounds(resetButton.x - 4 - 18, 6, 18, 18);
-        screen.button(g, saveButton, mx, my);
-        screen.button(g, overwriteButton, mx, my);
-        screen.button(g, resetButton, mx, my);
-        screen.button(g, undoButton, mx, my);
+        screen.drawButton(g, saveButton, mx, my);
+        screen.drawButton(g, overwriteButton, mx, my);
+        screen.drawButton(g, resetButton, mx, my);
+        screen.drawButton(g, undoButton, mx, my);
 
         int nameEnd = undoButton.x - 10;
         if (ready) {
@@ -652,7 +653,7 @@ final class ScreenshotEditor {
         }
 
         int titleX = cancelButton.x + cancelW + 8;
-        Component title = ScreenshotsScreen.tr("editor.title").withStyle(s -> s.withBold(true));
+        Component title = ScreenshotsScreen.tr("editor.title").withStyle(s -> UiFont.bold(s));
         UiRender.text(g, font(), title, titleX, 11, Theme.TEXT);
         int nameX = titleX + font().width(title) + 6;
         UiRender.text(g, font(), UiRender.ellipsize(font(), shot.name(), nameEnd - nameX), nameX, 11, Theme.TEXT_MUTED);
@@ -926,11 +927,11 @@ final class ScreenshotEditor {
         int clearW = UiButton.widthFor(font(), ScreenshotsScreen.tr("editor.clear_selection"), null);
         bar.add(applyW + 4, x -> {
             applyCropButton.bounds(x, bar.y, applyW, 18);
-            screen.button(screenG, applyCropButton, bar.mx, bar.my);
+            screen.drawButton(screenG, applyCropButton, bar.mx, bar.my);
         });
         bar.add(clearW, x -> {
             clearSelectionButton.bounds(x, bar.y, clearW, 18);
-            screen.button(screenG, clearSelectionButton, bar.mx, bar.my);
+            screen.drawButton(screenG, clearSelectionButton, bar.mx, bar.my);
         });
     }
 

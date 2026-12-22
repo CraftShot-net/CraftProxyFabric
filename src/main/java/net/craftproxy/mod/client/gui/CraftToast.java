@@ -2,6 +2,7 @@ package net.craftproxy.mod.client.gui;
 
 import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.ui.Icon;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiRender;
 import net.minecraft.client.Minecraft;
@@ -116,18 +117,18 @@ public abstract class CraftToast implements Toast {
     //? if >=26.1 {
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, Font font, long fullyVisibleForMs) {
-        draw(new Gfx(graphics), font, elapsed(fullyVisibleForMs));
+        draw(new Gfx(graphics), UiFont.get(), elapsed(fullyVisibleForMs));
     }
     //?} else if >=1.21.2 {
     /*@Override
     public void render(GuiGraphics graphics, Font font, long fullyVisibleForMs) {
-        draw(new Gfx(graphics), font, elapsed(fullyVisibleForMs));
+        draw(new Gfx(graphics), UiFont.get(), elapsed(fullyVisibleForMs));
     }
     *///?} else {
     /*@Override
     public Visibility render(GuiGraphics graphics, ToastComponent toasts, long fullyVisibleForMs) {
         long elapsed = elapsed(fullyVisibleForMs);
-        draw(new Gfx(graphics), toasts.getMinecraft().font, elapsed);
+        draw(new Gfx(graphics), UiFont.get(), elapsed);
         hidden = elapsed >= DISPLAY_TIME_MS;
         return hidden ? Visibility.HIDE : Visibility.SHOW;
     }
@@ -144,13 +145,13 @@ public abstract class CraftToast implements Toast {
         int w = width();
         int h = height();
 
-        UiRender.shadow(g, 0, 0, w, h, 5, 2);
-        UiRender.card(g, 0, 0, w, h, 5, Theme.WINDOW, Theme.BORDER_STRONG);
+        UiRender.shadow(g, 0, 0, w, h, 6, 2);
+        UiRender.card(g, 0, 0, w, h, 6, Theme.WINDOW, Theme.BORDER_STRONG);
 
         // Avatar with type badge in the bottom-right corner.
         UiRender.head(g, skin, 7, 6, 20, Theme.WINDOW);
-        UiRender.roundRect(g, 20, 19, 11, 11, 3, Theme.WINDOW);
-        UiRender.roundRect(g, 21, 20, 9, 9, 2, Theme.ACCENT);
+        UiRender.roundRect(g, 20, 19, 11, 11, 6, Theme.WINDOW);
+        UiRender.roundRect(g, 21, 20, 9, 9, 5, Theme.ACCENT);
         badge.drawCentered(g, 25, 24, 1, Theme.TEXT_ON_ACCENT);
 
         int textX = 37;
@@ -179,11 +180,11 @@ public abstract class CraftToast implements Toast {
     /** Bold component shortened with an ellipsis so it fits into {@code maxWidth}. */
     private static Component bold(Font font, String text, int maxWidth) {
         String shown = text;
-        Component component = Component.literal(shown).withStyle(s -> s.withBold(true));
+        Component component = Component.literal(shown).withStyle(s -> UiFont.bold(s));
         while (font.width(component) > maxWidth && shown.length() > 1) {
             shown = shown.substring(0, shown.length() - 1);
             String candidate = shown.strip() + "…";
-            component = Component.literal(candidate).withStyle(s -> s.withBold(true));
+            component = Component.literal(candidate).withStyle(s -> UiFont.bold(s));
         }
         return component;
     }

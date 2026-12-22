@@ -102,7 +102,7 @@ public class ContextMenu {
         int top = y + dy;
 
         UiRender.shadow(g, x, top, w, h, 4, 3);
-        UiRender.card(g, x, top, w, h, 4, 0xFA14171D, Theme.BORDER_STRONG);
+        UiRender.card(g, x, top, w, h, 6, 0xFA141414, Theme.BORDER_STRONG);
 
         int cy = top + 3;
         if (header != null) {

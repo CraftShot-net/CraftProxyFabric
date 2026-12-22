@@ -1,7 +1,7 @@
 package net.craftproxy.mod.client.ui;
 
 /**
- * Colors, spacing and small color math shared by every CraftProxy screen.
+ * Colors and small color math shared by every CraftProxy screen.
  * All colors are ARGB.
  */
 public final class Theme {
@@ -9,44 +9,43 @@ public final class Theme {
     }
 
     // --- Surfaces (darkest to lightest) ---
-    public static final int SCRIM = 0xB8050608;
-    public static final int WINDOW = 0xFF111318;
-    public static final int SIDEBAR = 0xFF161920;
-    public static final int SURFACE = 0xFF1C2028;
-    public static final int SURFACE_HOVER = 0xFF252A34;
-    public static final int SURFACE_ACTIVE = 0xFF2C3240;
-    public static final int INPUT = 0xFF0C0E12;
-    public static final int BORDER = 0xFF262B35;
-    public static final int BORDER_STRONG = 0xFF343A47;
-    public static final int DIVIDER = 0xFF1F232B;
+    public static final int SCRIM = 0xA6000000;
+    public static final int WINDOW = 0xFF0A0A0A;
+    public static final int SIDEBAR = 0xFF0A0A0A;
+    public static final int SURFACE = 0xFF141414;
+    public static final int SURFACE_HOVER = 0xFF1C1C1C;
+    public static final int SURFACE_ACTIVE = 0xFF262626;
+    public static final int INPUT = 0xFF0F0F0F;
+    public static final int BORDER = 0xFF262626;
+    public static final int BORDER_STRONG = 0xFF3A3A3A;
+    public static final int DIVIDER = 0xFF1F1F1F;
 
     // --- Text ---
-    public static final int TEXT = 0xFFECEEF2;
-    public static final int TEXT_SECONDARY = 0xFFA4ABB8;
-    public static final int TEXT_MUTED = 0xFF6C7483;
-    public static final int TEXT_ON_ACCENT = 0xFFFFFFFF;
+    public static final int TEXT = 0xFFFAFAFA;
+    public static final int TEXT_SECONDARY = 0xFFA1A1A1;
+    public static final int TEXT_MUTED = 0xFF8A8A8A;
+    /** On white ({@link #ACCENT}) areas. */
+    public static final int TEXT_ON_ACCENT = 0xFF0A0A0A;
+    /** On red and green areas. */
+    public static final int TEXT_ON_COLOR = 0xFFFFFFFF;
 
     // --- Accent & states ---
-    public static final int ACCENT = 0xFF5B7CFA;
-    public static final int ACCENT_HOVER = 0xFF7390FF;
-    public static final int ACCENT_DIM = 0xFF2A3566;
+    public static final int ACCENT = 0xFFFAFAFA;
+    public static final int ACCENT_HOVER = 0xFFD9D9D9;
+    public static final int ACCENT_DIM = 0xFF2E2E2E;
     public static final int SUCCESS = 0xFF34C47C;
     public static final int SUCCESS_HOVER = 0xFF4BD88F;
     public static final int DANGER = 0xFFEF4F5A;
     public static final int DANGER_HOVER = 0xFFFF6872;
     public static final int WARNING = 0xFFF5A524;
     public static final int ONLINE = 0xFF3DD68C;
-    public static final int OFFLINE = 0xFF5B6270;
+    public static final int OFFLINE = 0xFF6B6B6B;
 
     // --- Chat ---
-    public static final int BUBBLE_OUT = 0xFF4A66E0;
-    public static final int BUBBLE_IN = 0xFF232833;
+    public static final int BUBBLE_OUT = 0xFF2E2E2E;
+    public static final int BUBBLE_IN = 0xFF1C1C1C;
 
-    // --- Spacing & radii ---
-    public static final int PAD = 8;
-    public static final int GAP = 4;
-    public static final int RADIUS = 4;
-    public static final int RADIUS_SMALL = 2;
+    // --- Sizes (distances and radii are in layout.Space) ---
     public static final int HEADER_HEIGHT = 30;
 
     /** Replaces the alpha channel. */

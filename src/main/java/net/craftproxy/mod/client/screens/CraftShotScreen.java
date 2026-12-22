@@ -18,8 +18,8 @@ import net.craftproxy.mod.client.social.WorldInvites;
 import net.craftproxy.mod.client.ui.Anim;
 import net.craftproxy.mod.client.ui.ContextMenu;
 import net.craftproxy.mod.client.ui.EmojiPicker;
-import net.craftproxy.mod.client.ui.Hits;
 import net.craftproxy.mod.client.ui.Icon;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiDialog;
@@ -27,6 +27,9 @@ import net.craftproxy.mod.client.ui.UiRender;
 import net.craftproxy.mod.client.ui.UiScreen;
 import net.craftproxy.mod.client.ui.UiTextField;
 import net.craftproxy.mod.client.utils.SkinManager;
+import net.craftproxy.mod.client.ui.layout.NavList;
+import net.craftproxy.mod.client.ui.layout.Node;
+import net.craftproxy.mod.client.ui.layout.Space;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
@@ -52,6 +55,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import static net.craftproxy.mod.client.ui.layout.Nodes.*;
+
 /**
  * In-game CraftShot: feed, explore, the screenshots of the current server, notifications, search and
  * profiles, next to a rail on the left. On wide screens a post opens in a panel on the right while the
@@ -65,7 +70,6 @@ public class CraftShotScreen extends UiScreen {
     private static final int HEADER_H = 30;
     /** Title row of the post panel beside the list. */
     private static final int DETAIL_BAR_H = 22;
-    private static final int RAIL_ITEM_H = 22;
     /** The detail panel opens beside the list from this content width on. */
     private static final int WIDE_MIN = 560;
     private static final long HEART_MS = 750L;
@@ -138,8 +142,6 @@ public class CraftShotScreen extends UiScreen {
     int contentX, contentW, bodyY, bodyH;
 
     // --- Widgets ---
-    final Hits hits = new Hits();
-    final Anim.Group<String> hover = new Anim.Group<>();
     UiTextField searchField;
     UiTextField commentField;
     UiTextField composeField;
@@ -149,6 +151,8 @@ public class CraftShotScreen extends UiScreen {
     private UiButton closeButton;
     private UiButton websiteButton;
     private UiButton composeButton;
+    private UiButton backButton, refreshButton, detailCloseButton, detailExpandButton;
+    private final NavList<Rail> nav = new NavList<>();
     final EmojiPicker emojiPicker = new EmojiPicker();
     private WardrobePreviewWidget model;
     private boolean modelUsed;
@@ -206,16 +210,28 @@ public class CraftShotScreen extends UiScreen {
         String compose = composeField != null ? composeField.getValue() : "";
         String promptText = promptField != null ? promptField.getValue() : "";
         fields.clear();
-        searchField = field(new UiTextField(this.font, 32, tr("search.hint"), Icon.SEARCH), search);
-        commentField = field(new UiTextField(this.font, 1000, tr("comment.hint"), null), comment);
-        composeField = field(new UiTextField(this.font, 500, tr("compose.hint"), Icon.PENCIL), compose);
-        promptField = field(new UiTextField(this.font, 500, Component.empty(), Icon.PENCIL), promptText);
+        searchField = addField(new UiTextField(this.font, 32, tr("search.hint"), Icon.SEARCH), search);
+        commentField = addField(new UiTextField(this.font, 1000, tr("comment.hint"), null), comment);
+        composeField = addField(new UiTextField(this.font, 500, tr("compose.hint"), Icon.PENCIL), compose);
+        promptField = addField(new UiTextField(this.font, 500, Component.empty(), Icon.PENCIL), promptText);
         searchField.box.setResponder(value -> {
             if (stack.peek() instanceof CraftShotSearchView search2) search2.queryChanged(value);
         });
 
         closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, () -> ClientCompat.setScreen(null));
         websiteButton = UiButton.icon(Icon.WORLD, UiButton.Style.GHOST, trs("open_website"), () -> openLink(currentWebUrl()));
+        backButton = UiButton.icon(Icon.CHEVRON_LEFT, UiButton.Style.GHOST, trs("back"), this::back);
+        refreshButton = UiButton.icon(Icon.RESET, UiButton.Style.GHOST, trs("refresh"), () -> {
+            if (top() != null) top().refresh();
+            if (detail != null) detail.refresh();
+        });
+        detailCloseButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, trs("detail.close"), this::closeDetail);
+        detailExpandButton = UiButton.icon(Icon.GRID, UiButton.Style.GHOST, trs("detail.expand"), () -> {
+            // Full width as a page of its own
+            CraftShotPostView moved = detail;
+            detail = null;
+            push(moved);
+        });
         composeButton = new UiButton(railW > 40 ? tr("compose.button") : null, Icon.PLUS, UiButton.Style.PRIMARY, this::openComposeMenu)
                 .tooltip(() -> trs("compose.button"));
 
@@ -227,7 +243,7 @@ public class CraftShotScreen extends UiScreen {
         emojiPicker.close();
     }
 
-    private UiTextField field(UiTextField field, String value) {
+    private UiTextField addField(UiTextField field, String value) {
         field.setValue(value);
         field.setVisible(false);
         this.addRenderableWidget(field.box);
@@ -470,10 +486,6 @@ public class CraftShotScreen extends UiScreen {
 
     void dialog(UiDialog dialog) {
         openDialog(dialog);
-    }
-
-    void button(Gfx g, UiButton button, int mx, int my) {
-        drawButton(g, button, mx, my);
     }
 
     void toggleLike(Post post, boolean onlyLike) {
@@ -721,7 +733,6 @@ public class CraftShotScreen extends UiScreen {
         }
         int mx = blocking() || emojiPicker.isOpen() && emojiPicker.contains(mouseX, mouseY) ? -10000 : mouseX;
         int my = blocking() || emojiPicker.isOpen() && emojiPicker.contains(mouseX, mouseY) ? -10000 : mouseY;
-        hits.clear();
         usedFields.clear();
         modelUsed = false;
 
@@ -739,8 +750,10 @@ public class CraftShotScreen extends UiScreen {
         int detailW = split ? Math.max(250, Math.min(330, contentW * 46 / 100)) : 0;
         int listW = contentW - detailW;
 
+        ui.begin(g, mx, my);
         drawHeader(g, view, mx, my);
-        drawRail(g, mx, my);
+        UiRender.verticalDivider(g, wx + railW, bodyY, wy + wh - 1, Theme.BORDER);
+        rail().draw(ui, wx, bodyY, railW, bodyH);
 
         if (view != null) {
             hits.clip(contentX, bodyY, listW, bodyH);
@@ -749,8 +762,8 @@ public class CraftShotScreen extends UiScreen {
         }
         if (split) {
             int dx = contentX + listW;
-            UiRender.fill(g, dx, bodyY, dx + 1, wy + wh - 1, Theme.BORDER);
-            drawDetailBar(g, dx + 1, bodyY, detailW - 2, mx, my);
+            UiRender.verticalDivider(g, dx, bodyY, wy + wh - 1, Theme.BORDER);
+            drawDetailBar(dx + 1, bodyY, detailW - 2);
             int panelY = bodyY + DETAIL_BAR_H;
             hits.clip(dx + 1, panelY, detailW - 2, bodyH - DETAIL_BAR_H);
             detail.draw(g, dx + 1, panelY, detailW - 2, bodyH - DETAIL_BAR_H - 1, mx, my);
@@ -771,126 +784,36 @@ public class CraftShotScreen extends UiScreen {
      * the content; the website and close on the right.
      */
     private void drawHeader(Gfx g, CraftShotView view, int mx, int my) {
-        if (railW > 40) {
-            Icon.CAMERA.draw(g, wx + 11, wy + 11, 1, Theme.ACCENT_HOVER);
-            UiRender.text(g, this.font, tr("title").withStyle(s -> s.withBold(true)), wx + 24, wy + 11, Theme.TEXT);
-        } else {
-            Icon.CAMERA.drawCentered(g, wx + railW / 2, wy + HEADER_H / 2, 1, Theme.ACCENT_HOVER);
-        }
-        UiRender.fill(g, wx + railW, wy + 1, wx + railW + 1, wy + HEADER_H - 1, Theme.BORDER);
+        boolean labels = railW > 40;
+        ui.draw(row(labels ? null : spacer(), icon(Icon.CAMERA, Theme.ACCENT_HOVER), labels ? text(tr("title")).bold() : spacer())
+                .gap(labels ? Space.M : 0).pad(labels ? Space.L : 0, 0).minHeight(HEADER_H), wx, wy, railW);
+        UiRender.verticalDivider(g, wx + railW, wy + 1, wy + HEADER_H - 1, Theme.BORDER);
 
-        closeButton.bounds(wx + ww - 24, wy + 6, 18, 18);
-        websiteButton.bounds(closeButton.x - 20, wy + 6, 18, 18);
-        drawButton(g, websiteButton, mx, my);
-        drawButton(g, closeButton, mx, my);
-        hits.add(websiteButton.x, websiteButton.y, websiteButton.w, websiteButton.h, () -> websiteButton.click(websiteButton.x + 1, websiteButton.y + 1));
-        hits.add(closeButton.x, closeButton.y, closeButton.w, closeButton.h, () -> closeButton.click(closeButton.x + 1, closeButton.y + 1));
-
-        if (view != null) {
-            // Refresh
-            int rx = websiteButton.x - 24;
-            boolean hovered = UiRender.inside(mx, my, rx, wy + 6, 18, 18);
-            if (hovered) {
-                UiRender.roundRect(g, rx, wy + 6, 18, 18, 3, Theme.SURFACE_HOVER);
-                showTooltip(trs("refresh"));
-            }
-            Icon.RESET.drawCentered(g, rx + 9, wy + 15, 1, hovered ? Theme.TEXT : Theme.TEXT_MUTED);
-            hits.add(rx, wy + 6, 18, 18, () -> {
-                UiButton.playClick();
-                view.refresh();
-                if (detail != null) detail.refresh();
-            });
-
-            // Back and title
-            int tx = contentX + 10;
-            if (stack.size() > 1) {
-                int bx = contentX + 5;
-                boolean backHovered = UiRender.inside(mx, my, bx, wy + 6, 18, 18);
-                if (backHovered) {
-                    UiRender.roundRect(g, bx, wy + 6, 18, 18, 3, Theme.SURFACE_HOVER);
-                    showTooltip(trs("back"));
-                }
-                Icon.CHEVRON_LEFT.drawCentered(g, bx + 9, wy + 15, 1, backHovered ? Theme.TEXT : Theme.TEXT_SECONDARY);
-                hits.add(bx, wy + 6, 18, 18, () -> {
-                    UiButton.playClick();
-                    back();
-                });
-                tx = bx + 24;
-            }
-            view.drawTitle(g, tx, wy, rx - 6 - tx, HEADER_H, mx, my);
-        }
+        boolean pushed = stack.size() > 1;
+        Node title = view == null ? spacer() : custom(0, HEADER_H, (u, x, y, w, h) -> view.drawTitle(g, x, y, w, h, mx, my)).grow();
+        ui.draw(row(pushed ? button(backButton, HEADER_BUTTON) : null, title,
+                button(refreshButton, HEADER_BUTTON), button(websiteButton, HEADER_BUTTON), button(closeButton, HEADER_BUTTON))
+                .gap(Space.S).pad(pushed ? Space.S : Space.L, 0, Space.M, 0), contentX, wy, contentW);
         UiRender.divider(g, wx + 1, wx + ww - 1, wy + HEADER_H - 1, Theme.BORDER);
     }
 
-    private void drawRail(Gfx g, int mx, int my) {
-        int x = wx + 1;
-        int y = wy + HEADER_H;
-        UiRender.fill(g, x, y, x + railW - 1, wy + wh - 1, Theme.SIDEBAR);
-        UiRender.fill(g, x + railW - 1, y, x + railW, wy + wh - 1, Theme.BORDER);
-        boolean labels = railW > 40;
-        int iy = y + 6;
+    private Node rail() {
+        List<NavList.Item<Rail>> items = new ArrayList<>();
         for (Rail entry : Rail.values()) {
-            boolean active = entry == rail;
-            boolean hovered = UiRender.inside(mx, my, x + 4, iy, railW - 9, RAIL_ITEM_H - 2);
-            float t = hover.update("rail:" + entry.key(), hovered);
-            int bg = active ? Theme.SURFACE_ACTIVE : Theme.withAlpha(Theme.SURFACE_HOVER, Math.round(255 * t));
-            UiRender.roundRect(g, x + 4, iy, railW - 9, RAIL_ITEM_H - 2, 4, bg);
-            if (active) UiRender.roundRect(g, x + 4, iy + 5, 2, RAIL_ITEM_H - 12, 1, Theme.ACCENT);
             // "This server" without a server has nothing to show: dimmed, the tooltip says why
             boolean idle = entry == Rail.SERVER && FriendManager.currentServerAddress() == null;
-            int color = active ? Theme.TEXT : idle ? Theme.TEXT_MUTED : Theme.mix(Theme.TEXT_SECONDARY, Theme.TEXT, t);
-            entry.icon.drawCentered(g, x + 16, iy + (RAIL_ITEM_H - 2) / 2, 1, active ? Theme.ACCENT_HOVER : color);
-            int badge = entry == Rail.NOTIFICATIONS ? CraftShotNotifications.unread() : 0;
-            String label = trs("rail." + entry.key());
-            if (labels) {
-                int badgeW = badge > 0 ? UiRender.countBadge(g, this.font, badge, x + railW - 9, iy + 5) + 4 : 0;
-                int room = railW - 27 - 8 - badgeW;
-                String shown = UiRender.ellipsize(this.font, label, room);
-                UiRender.text(g, this.font, shown, x + 27, iy + 6, color);
-                if (hovered && idle) showTooltip(trs("empty.no_server"));
-                else if (hovered && !shown.equals(label)) showTooltip(label);
-            } else {
-                if (badge > 0) UiRender.roundRect(g, x + 20, iy + 3, 5, 5, 2, Theme.DANGER);
-                if (hovered) showTooltip(idle ? new String[]{label, trs("empty.no_server")} : new String[]{label});
-            }
-            Rail target = entry;
-            hits.add(x + 4, iy, railW - 9, RAIL_ITEM_H - 2, () -> select(target));
-            iy += RAIL_ITEM_H;
+            items.add(new NavList.Item<>(entry, entry.icon, trs("rail." + entry.key()), null,
+                    entry == Rail.NOTIFICATIONS ? CraftShotNotifications.unread() : 0, idle, idle ? trs("empty.no_server") : null));
         }
-        int bw = railW - 13;
-        composeButton.bounds(x + 6, wy + wh - 26, bw, 18);
-        drawButton(g, composeButton, mx, my);
-        hits.add(composeButton.x, composeButton.y, composeButton.w, composeButton.h, () -> composeButton.click(composeButton.x + 1, composeButton.y + 1));
+        return column(nav.node(items, rail, this::selectQuietly).grow(), button(composeButton, 18))
+                .gap(Space.S).pad(railW > 40 ? Space.S + Space.XS : Space.S, Space.M);
     }
 
     /** Title row of the post panel: the post's kind, "open as page" and close (Escape closes it too). */
-    private void drawDetailBar(Gfx g, int x, int y, int w, int mx, int my) {
-        UiRender.text(g, this.font, detail.title(), x + 10, y + 7, Theme.TEXT_SECONDARY);
-        int cx = x + w - 20;
-        boolean hovered = UiRender.inside(mx, my, cx, y + 2, 18, 18);
-        if (hovered) {
-            UiRender.roundRect(g, cx, y + 2, 18, 18, 3, Theme.SURFACE_HOVER);
-            showTooltip(trs("detail.close"));
-        }
-        Icon.CLOSE.drawCentered(g, cx + 9, y + 11, 1, hovered ? Theme.TEXT : Theme.TEXT_MUTED);
-        hits.add(cx, y + 2, 18, 18, () -> {
-            UiButton.playClick();
-            closeDetail();
-        });
-        int ox = cx - 20;
-        boolean oHovered = UiRender.inside(mx, my, ox, y + 2, 18, 18);
-        if (oHovered) {
-            UiRender.roundRect(g, ox, y + 2, 18, 18, 3, Theme.SURFACE_HOVER);
-            showTooltip(trs("detail.expand"));
-        }
-        Icon.GRID.drawCentered(g, ox + 9, y + 11, 1, oHovered ? Theme.TEXT : Theme.TEXT_MUTED);
-        hits.add(ox, y + 3, 18, 18, () -> {
-            // Full width as a page of its own
-            CraftShotPostView moved = detail;
-            detail = null;
-            push(moved);
-        });
-        UiRender.divider(g, x, x + w, y + DETAIL_BAR_H - 1, Theme.DIVIDER);
+    private void drawDetailBar(int x, int y, int w) {
+        ui.draw(row(text(detail.title()).secondary().grow(), button(detailExpandButton, HEADER_BUTTON), button(detailCloseButton, HEADER_BUTTON))
+                .gap(Space.XS).pad(Space.L, 0, Space.XS, 0).minHeight(DETAIL_BAR_H), x, y, w);
+        UiRender.divider(ui.g, x, x + w, y + DETAIL_BAR_H - 1, Theme.DIVIDER);
     }
 
     @Override
@@ -917,7 +840,7 @@ public class CraftShotScreen extends UiScreen {
         UiRender.fill(g, 0, 0, this.width, this.height, 0x90000000);
         UiRender.shadow(g, promptX, promptY, PROMPT_W, PROMPT_H, 5, 4);
         UiRender.card(g, promptX, promptY, PROMPT_W, PROMPT_H, 5, Theme.WINDOW, Theme.BORDER_STRONG);
-        UiRender.text(g, this.font, prompt.title().copy().withStyle(s -> s.withBold(true)), promptX + 12, promptY + 10, Theme.TEXT);
+        UiRender.text(g, this.font, prompt.title().copy().withStyle(s -> UiFont.bold(s)), promptX + 12, promptY + 10, Theme.TEXT);
         promptField.setBounds(promptX + 12, promptY + 24, PROMPT_W - 24, 18);
         promptField.draw(g, mx, my);
         String count = promptField.getValue().length() + " / " + prompt.maxLength();
@@ -1020,7 +943,7 @@ public class CraftShotScreen extends UiScreen {
         String label = trs("card.voice");
         int w = this.font.width(label) + 22;
         boolean hovered = UiRender.inside(mx, my, x, y, w, 16);
-        UiRender.roundRect(g, x, y, w, 16, 4, hovered ? Theme.ACCENT_HOVER : Theme.ACCENT_DIM);
+        UiRender.roundRect(g, x, y, w, 16, 4, hovered ? Theme.BORDER_STRONG : Theme.ACCENT_DIM);
         Icon.PLAY.draw(g, x + 6, y + 6, 1, Theme.TEXT);
         UiRender.text(g, this.font, label, x + 15, y + 4, Theme.TEXT);
         hits.add(x, y, w, 16, () -> openLink(post.url));
@@ -1036,7 +959,7 @@ public class CraftShotScreen extends UiScreen {
         UiRender.head(g, skin, x + CARD_PAD, y + 7, 18, Theme.SURFACE);
         hits.add(x + CARD_PAD, y + 7, 18, 18, () -> profileFromPost(post, name));
 
-        Component nameText = Component.literal(name).withStyle(s -> s.withBold(true));
+        Component nameText = Component.literal(name).withStyle(s -> UiFont.bold(s));
         int nameW = Math.min(this.font.width(nameText), w - 60);
         boolean nameHovered = UiRender.inside(mx, my, x + 31, y + 6, nameW, 10);
         UiRender.text(g, this.font, nameText, x + 31, y + 7, nameHovered ? Theme.ACCENT_HOVER : Theme.TEXT);
@@ -1079,7 +1002,7 @@ public class CraftShotScreen extends UiScreen {
         int index = Math.min(galleryIndex.getOrDefault(post.guid, 0), images.size() - 1);
         CraftShotApi.Image image = images.get(index);
         ChatImages.Handle handle = ChatImages.remote(fit ? image.full() : image.thumb(), Math.min(ChatImages.MAX_SIDE, Math.max(w, h) * guiScale()));
-        UiRender.fill(g, x, y, x + w, y + h, 0xFF0B0D11);
+        UiRender.fill(g, x, y, x + w, y + h, 0xFF0A0A0A);
         if (handle.ready()) {
             if (image.pixelWidth() <= 0 && handle.sourceWidth() > 0) loadedSizes.put(image.guid(), new int[]{handle.sourceWidth(), handle.sourceHeight()});
             if (fit) {
@@ -1142,7 +1065,7 @@ public class CraftShotScreen extends UiScreen {
     private void galleryArrow(Gfx g, Post post, int x, int y, int step, int mx, int my) {
         boolean hovered = UiRender.inside(mx, my, x, y, 18, 18);
         UiRender.roundRect(g, x, y, 18, 18, 9, hovered ? 0xE0FFFFFF : 0xA0FFFFFF);
-        (step < 0 ? Icon.CHEVRON_LEFT : Icon.CHEVRON_RIGHT).drawCentered(g, x + 9, y + 9, 1, 0xFF111318);
+        (step < 0 ? Icon.CHEVRON_LEFT : Icon.CHEVRON_RIGHT).drawCentered(g, x + 9, y + 9, 1, 0xFF0A0A0A);
         hits.add(x, y, 18, 18, () -> stepGallery(post, step));
     }
 
@@ -1296,34 +1219,26 @@ public class CraftShotScreen extends UiScreen {
 
     /** A player row with head, name and a follow button; a click opens the profile. */
     void drawPerson(Gfx g, User user, int x, int y, int w, int mx, int my, Runnable onFollowChanged) {
-        boolean hovered = UiRender.inside(mx, my, x, y, w, PERSON_H);
-        float t = hover.update("person:" + user.id() + ":" + y, hovered);
-        if (t > 0.01F) UiRender.roundRect(g, x, y + 1, w, PERSON_H - 2, 4, Theme.withAlpha(Theme.SURFACE_HOVER, Math.round(255 * t)));
-        Identifier skin = SkinManager.getSkin(user.username(), user.uuid()).get().texture();
-        UiRender.head(g, skin, x + 5, y + 4, 18, Theme.WINDOW);
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, user.username(), w - 100), x + 30, y + 9, Theme.TEXT);
-        hits.add(x, y, w, PERSON_H, (cx, cy) -> showProfile(user.username()), (cx, cy) -> menu(new ContextMenu().header(user.username())
-                .add(trs("menu.profile", user.username()), Icon.USER, () -> showProfile(user.username()))
-                .also(m -> {
-                    if (isFriend(user.id())) m.add(Component.translatable("screen.craftproxy.social.menu.message").getString(), Icon.CHAT, () -> message(user));
-                })
-                .add(Component.translatable("screen.craftproxy.social.menu.copy_name").getString(), Icon.COPY, () -> copy(user.username())), cx, cy));
+        ui.begin(g, mx, my);
+        String name = user.username();
+        Node follow = null;
         if (user.id() != CraftShotApi.myUserId() && user.following() != null) {
             boolean following = user.isFollowed();
-            Component label = tr(following ? "profile.following" : "profile.follow");
-            int bw = UiButton.widthFor(this.font, label, null);
-            int bx = x + w - bw - 5;
-            boolean bHovered = UiRender.inside(mx, my, bx, y + 5, bw, 16);
-            int bg = following ? (bHovered ? Theme.SURFACE_ACTIVE : Theme.SURFACE) : (bHovered ? Theme.ACCENT_HOVER : Theme.ACCENT);
-            UiRender.card(g, bx, y + 5, bw, 16, 3, bg, following ? Theme.BORDER_STRONG : 0);
-            UiRender.textCentered(g, this.font, label.getString(), bx + bw / 2, y + 9, following ? Theme.TEXT_SECONDARY : Theme.TEXT_ON_ACCENT);
-            hits.add(bx, y + 5, bw, 16, () -> {
-                UiButton.playClick();
-                run("follow:" + user.username(), () -> CraftShotApi.follow(user.username(), !following), result -> {
-                    if (onFollowChanged != null) onFollowChanged.run();
-                });
-            });
+            follow = button("follow:" + name, tr(following ? "profile.following" : "profile.follow"), null,
+                    following ? UiButton.Style.SECONDARY : UiButton.Style.PRIMARY, false, null, 16,
+                    () -> run("follow:" + name, () -> CraftShotApi.follow(name, !following), result -> {
+                        if (onFollowChanged != null) onFollowChanged.run();
+                    }));
         }
+        ui.draw(listRow("person:" + user.id() + ":" + y, false, head(SkinManager.getSkin(name, user.uuid()).get().texture(), 18), text(name), null, follow)
+                .minHeight(PERSON_H)
+                .onClick(() -> showProfile(name))
+                .onMenu((cx, cy) -> menu(new ContextMenu().header(name)
+                        .add(trs("menu.profile", name), Icon.USER, () -> showProfile(name))
+                        .also(m -> {
+                            if (isFriend(user.id())) m.add(Component.translatable("screen.craftproxy.social.menu.message").getString(), Icon.CHAT, () -> message(user));
+                        })
+                        .add(Component.translatable("screen.craftproxy.social.menu.copy_name").getString(), Icon.COPY, () -> copy(name)), cx, cy)), x, y, w);
     }
 
     /** Centered muted text; returns its height. */
@@ -1338,21 +1253,8 @@ public class CraftShotScreen extends UiScreen {
 
     /** A centered primary button under an empty state, so it leads somewhere. */
     void drawCta(Gfx g, Component label, Icon icon, int x, int y, int w, int mx, int my, Runnable action) {
-        int bw = UiButton.widthFor(this.font, label, icon);
-        int bx = x + (w - bw) / 2;
-        boolean hovered = UiRender.inside(mx, my, bx, y, bw, 18);
-        UiRender.roundRect(g, bx, y, bw, 18, 4, hovered ? Theme.ACCENT_HOVER : Theme.ACCENT);
-        int contentW = this.font.width(label) + (icon != null ? icon.width + 4 : 0);
-        int cx = bx + (bw - contentW) / 2;
-        if (icon != null) {
-            icon.draw(g, cx, y + 9 - icon.height / 2, 1, Theme.TEXT_ON_ACCENT);
-            cx += icon.width + 4;
-        }
-        UiRender.text(g, this.font, label, cx, y + 5, Theme.TEXT_ON_ACCENT);
-        hits.add(bx, y, bw, 18, () -> {
-            UiButton.playClick();
-            action.run();
-        });
+        ui.begin(g, mx, my);
+        ui.draw(column(button("cta:" + label.getString(), label, icon, UiButton.Style.PRIMARY, false, null, 18, action)).centered(), x, y, w);
     }
 
     // =====================================================================================

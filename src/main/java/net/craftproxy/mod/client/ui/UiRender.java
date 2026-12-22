@@ -9,7 +9,7 @@ import net.minecraft.util.FormattedCharSequence;
 import java.util.List;
 
 /**
- * Drawing primitives of the CraftProxy UI: pixel-rounded rectangles, soft shadows, flat text,
+ * Drawing primitives of the CraftProxy UI: smooth rounded rectangles, soft shadows, flat text,
  * player heads, status dots and badges. Everything goes through {@link Gfx}, so it works on
  * every supported version.
  * <p>
@@ -22,18 +22,7 @@ public final class UiRender {
     /** Global opacity applied to fills and text drawn through this class. */
     public static float alpha = 1.0F;
 
-    // Horizontal inset of each corner row, indexed by radius.
-    private static final int[][] CORNERS = {
-            {},
-            {1},
-            {2, 1},
-            {3, 1, 1},
-            {4, 2, 1, 1},
-            {5, 3, 2, 1, 1},
-            {6, 4, 3, 2, 1, 1}
-    };
-
-    private static int a(int color) {
+    static int a(int color) {
         return alpha >= 1.0F ? color : Theme.fade(color, alpha);
     }
 
@@ -42,52 +31,57 @@ public final class UiRender {
         g.fill(x0, y0, x1, y1, a(color));
     }
 
-    private static int clampRadius(int w, int h, int r) {
-        return Math.max(0, Math.min(Math.min(r, CORNERS.length - 1), Math.min(w, h) / 2));
+    /** Thickness of borders and dividers in screen pixels. */
+    private static int hairline(int scale) {
+        return Math.max(1, scale / 2);
     }
 
-    private static int inset(int[] corner, int row) {
-        return row < corner.length ? corner[row] : 0;
-    }
-
-    /** Filled rectangle with pixel-rounded corners. */
+    /** Filled rectangle with smooth rounded corners. */
     public static void roundRect(Gfx g, int x, int y, int w, int h, int r, int color) {
-        if (w <= 0 || h <= 0) return;
-        r = clampRadius(w, h, r);
-        int[] corner = CORNERS[r];
-        fill(g, x, y + r, x + w, y + h - r, color);
-        for (int i = 0; i < r; i++) {
-            int in = corner[i];
-            fill(g, x + in, y + i, x + w - in, y + i + 1, color);
-            fill(g, x + in, y + h - 1 - i, x + w - in, y + h - i, color);
-        }
+        if (w <= 0 || h <= 0 || (color >>> 24) == 0) return;
+        int s = Gfx.pixelScale();
+        g.pushPixels(s);
+        roundRectPixels(g, x * s, y * s, w * s, h * s, r * s, color);
+        g.popPixels();
     }
 
-    /** One pixel wide outline following the same rounded shape as {@link #roundRect}. */
+    /** Like {@link #roundRect}, in screen pixels between {@link Gfx#pushPixels} and {@link Gfx#popPixels}. */
+    private static void roundRectPixels(Gfx g, int x, int y, int w, int h, int r, int color) {
+        r = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+        fill(g, x, y + r, x + w, y + h - r, color);
+        if (r == 0) return;
+        fill(g, x + r, y, x + w - r, y + r, color);
+        fill(g, x + r, y + h - r, x + w - r, y + h, color);
+        corners(g, Shapes.circle(r), x, y, w, h, r, color);
+    }
+
+    /** Draws the four quarters of a {@code 2r} wide texture into the corners of a rectangle. */
+    private static void corners(Gfx g, Identifier texture, int x, int y, int w, int h, int r, int color) {
+        int c = a(color);
+        g.blitTinted(texture, x, y, 0, 0, r, r, r * 2, c);
+        g.blitTinted(texture, x + w - r, y, r, 0, r, r, r * 2, c);
+        g.blitTinted(texture, x, y + h - r, 0, r, r, r, r * 2, c);
+        g.blitTinted(texture, x + w - r, y + h - r, r, r, r, r, r * 2, c);
+    }
+
+    /** Thin outline following the same rounded shape as {@link #roundRect}. */
     public static void roundBorder(Gfx g, int x, int y, int w, int h, int r, int color) {
-        if (w <= 1 || h <= 1) return;
-        r = clampRadius(w, h, r);
-        int[] corner = CORNERS[r];
-        for (int i = 0; i <= r && i < h / 2 + 1; i++) {
-            int cur = inset(corner, i);
-            int top = y + i;
-            int bottom = y + h - 1 - i;
-            if (i == 0) {
-                fill(g, x + cur, top, x + w - cur, top + 1, color);
-                fill(g, x + cur, bottom, x + w - cur, bottom + 1, color);
-                continue;
-            }
-            int prev = inset(corner, i - 1);
-            int segEnd = Math.max(cur + 1, prev);
-            fill(g, x + cur, top, x + segEnd, top + 1, color);
-            fill(g, x + w - segEnd, top, x + w - cur, top + 1, color);
-            if (bottom != top) {
-                fill(g, x + cur, bottom, x + segEnd, bottom + 1, color);
-                fill(g, x + w - segEnd, bottom, x + w - cur, bottom + 1, color);
-            }
-        }
-        fill(g, x, y + r + 1, x + 1, y + h - r - 1, color);
-        fill(g, x + w - 1, y + r + 1, x + w, y + h - r - 1, color);
+        if (w <= 1 || h <= 1 || (color >>> 24) == 0) return;
+        int s = Gfx.pixelScale();
+        int t = hairline(s);
+        x *= s;
+        y *= s;
+        w *= s;
+        h *= s;
+        r = Math.max(0, Math.min(r * s, Math.min(w, h) / 2));
+        int side = Math.max(r, t);
+        g.pushPixels(s);
+        fill(g, x + r, y, x + w - r, y + t, color);
+        fill(g, x + r, y + h - t, x + w - r, y + h, color);
+        fill(g, x, y + side, x + t, y + h - side, color);
+        fill(g, x + w - t, y + side, x + w, y + h - side, color);
+        if (r > 0) corners(g, Shapes.ring(r, t), x, y, w, h, r, color);
+        g.popPixels();
     }
 
     /** Rounded card with fill and 1px border. */
@@ -96,11 +90,16 @@ public final class UiRender {
         if ((border >>> 24) != 0) roundBorder(g, x, y, w, h, r, border);
     }
 
-    /** Soft drop shadow made of a few stacked translucent rounded rectangles. */
-    public static void shadow(Gfx g, int x, int y, int w, int h, int r, int layers) {
-        for (int i = layers; i >= 1; i--) {
-            roundRect(g, x - i, y - i + 2, w + i * 2, h + i * 2, r + i, 0x14000000);
+    /** Soft drop shadow, {@code size} GUI units wide, made of stacked translucent rounded rectangles. */
+    public static void shadow(Gfx g, int x, int y, int w, int h, int r, int size) {
+        int s = Gfx.pixelScale();
+        int steps = size * 2;
+        g.pushPixels(s);
+        for (int i = steps; i >= 1; i--) {
+            int grow = i * s / 2;
+            roundRectPixels(g, x * s - grow, (y + 2) * s - grow, w * s + grow * 2, h * s + grow * 2, r * s + grow, 0x0C000000);
         }
+        g.popPixels();
     }
 
     // --- Text ---
@@ -154,30 +153,17 @@ public final class UiRender {
         } else {
             fill(g, x, y, x + size, y + size, Theme.SURFACE_ACTIVE);
         }
-        if ((bg >>> 24) == 0xFF) {
-            int r = size >= 24 ? 3 : size >= 14 ? 2 : 1;
-            int[] corner = CORNERS[r];
-            for (int i = 0; i < r; i++) {
-                int in = corner[i];
-                fill(g, x, y + i, x + in, y + i + 1, bg);
-                fill(g, x + size - in, y + i, x + size, y + i + 1, bg);
-                fill(g, x, y + size - 1 - i, x + in, y + size - i, bg);
-                fill(g, x + size - in, y + size - 1 - i, x + size, y + size - i, bg);
-            }
-        }
+        if ((bg >>> 24) == 0xFF) roundCorners(g, x, y, size, size, size >= 24 ? 5 : size >= 14 ? 4 : 2, bg);
     }
 
     /** Paints the corners of a rectangle with {@code bg}, so a texture drawn there looks rounded. */
     public static void roundCorners(Gfx g, int x, int y, int w, int h, int r, int bg) {
-        r = clampRadius(w, h, r);
-        int[] corner = CORNERS[r];
-        for (int i = 0; i < r; i++) {
-            int in = corner[i];
-            fill(g, x, y + i, x + in, y + i + 1, bg);
-            fill(g, x + w - in, y + i, x + w, y + i + 1, bg);
-            fill(g, x, y + h - 1 - i, x + in, y + h - i, bg);
-            fill(g, x + w - in, y + h - 1 - i, x + w, y + h - i, bg);
-        }
+        int s = Gfx.pixelScale();
+        int radius = Math.min(r * s, Math.min(w, h) * s / 2);
+        if (radius <= 0) return;
+        g.pushPixels(s);
+        corners(g, Shapes.outside(radius), x * s, y * s, w * s, h * s, radius, bg);
+        g.popPixels();
     }
 
     /**
@@ -195,14 +181,14 @@ public final class UiRender {
     /** Status dot with a ring in the background color, e.g. on the corner of an avatar. */
     public static void statusDot(Gfx g, int cx, int cy, int size, int color, int ring) {
         int half = size / 2;
-        roundRect(g, cx - half - 1, cy - half - 1, size + 2, size + 2, 2, ring);
-        roundRect(g, cx - half, cy - half, size, size, size >= 5 ? 2 : 1, color);
+        roundRect(g, cx - half - 1, cy - half - 1, size + 2, size + 2, size, ring);
+        roundRect(g, cx - half, cy - half, size, size, size, color);
     }
 
     /** Small rounded pill with text; returns its width. */
     public static int pill(Gfx g, Font font, String text, int x, int y, int bg, int fg) {
         int w = font.width(text) + 8;
-        roundRect(g, x, y, w, 11, 3, bg);
+        roundRect(g, x, y, w, 11, 5, bg);
         text(g, font, text, x + 4, y + 2, fg);
         return w;
     }
@@ -211,10 +197,14 @@ public final class UiRender {
     public static int countBadge(Gfx g, Font font, int count, int rightX, int y) {
         if (count <= 0) return 0;
         String s = count > 99 ? "99+" : Integer.toString(count);
-        int w = Math.max(9, font.width(s) + 5);
-        roundRect(g, rightX - w, y, w, 9, 3, Theme.DANGER);
-        text(g, font, s, rightX - w + (w - font.width(s)) / 2 + 1, y + 1, Theme.TEXT_ON_ACCENT);
+        int w = countBadgeWidth(font, count);
+        roundRect(g, rightX - w, y, w, 9, 5, Theme.DANGER);
+        text(g, font, s, rightX - w + (w - font.width(s)) / 2 + 1, y + 1, Theme.TEXT_ON_COLOR);
         return w;
+    }
+
+    public static int countBadgeWidth(Font font, int count) {
+        return Math.max(9, font.width(count > 99 ? "99+" : Integer.toString(count)) + 5);
     }
 
     /** Three dots pulsing one after another. */
@@ -223,7 +213,7 @@ public final class UiRender {
         for (int i = 0; i < 3; i++) {
             float phase = ((t / 180.0F) - i) % 3.0F;
             float k = phase < 1.0F ? 1.0F - phase : 0.25F;
-            fill(g, cx - 5 + i * 4, cy - 1, cx - 3 + i * 4, cy + 1, Theme.fade(color, 0.35F + 0.65F * Math.max(0.25F, k)));
+            roundRect(g, cx - 5 + i * 4, cy - 1, 2, 2, 1, Theme.fade(color, 0.35F + 0.65F * Math.max(0.25F, k)));
         }
     }
 
@@ -241,15 +231,26 @@ public final class UiRender {
         x = Math.max(4, x);
         y = Math.min(y, screenH - h - 4);
         shadow(g, x, y, w, h, 3, 2);
-        card(g, x, y, w, h, 3, 0xF20B0D11, Theme.BORDER_STRONG);
+        card(g, x, y, w, h, 4, 0xF5141414, Theme.BORDER_STRONG);
         for (int i = 0; i < lines.size(); i++) {
             text(g, font, lines.get(i), x + 5, y + 4 + i * 10, i == 0 ? Theme.TEXT : Theme.TEXT_SECONDARY);
         }
     }
 
-    /** Horizontal 1px divider. */
+    /** Thin horizontal divider. */
     public static void divider(Gfx g, int x0, int x1, int y, int color) {
-        fill(g, x0, y, x1, y + 1, color);
+        int s = Gfx.pixelScale();
+        g.pushPixels(s);
+        fill(g, x0 * s, y * s, x1 * s, y * s + hairline(s), color);
+        g.popPixels();
+    }
+
+    /** Thin vertical divider. */
+    public static void verticalDivider(Gfx g, int x, int y0, int y1, int color) {
+        int s = Gfx.pixelScale();
+        g.pushPixels(s);
+        fill(g, x * s, y0 * s, x * s + hairline(s), y1 * s, color);
+        g.popPixels();
     }
 
     public static boolean inside(double mx, double my, int x, int y, int w, int h) {

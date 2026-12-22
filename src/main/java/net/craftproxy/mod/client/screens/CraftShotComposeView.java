@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.craftshot.CraftShotApi;
 import net.craftproxy.mod.client.ui.Icon;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiRender;
@@ -55,7 +56,7 @@ class CraftShotComposeView extends CraftShotView {
         int cy = y + 12;
         String me = s.currentUsername();
         UiRender.head(g, SkinManager.getSkin(me, null).get().texture(), ix, cy, 20, Theme.WINDOW);
-        UiRender.text(g, s.font(), Component.literal(me).withStyle(st -> st.withBold(true)), ix + 26, cy + 6, Theme.TEXT);
+        UiRender.text(g, s.font(), Component.literal(me).withStyle(st -> UiFont.bold(st)), ix + 26, cy + 6, Theme.TEXT);
         cy += 28;
         s.place(g, s.composeField, ix, cy, innerW, 20, mx, my);
         cy += 24;

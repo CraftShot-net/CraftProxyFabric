@@ -9,11 +9,10 @@ import net.craftproxy.mod.client.screenshots.ScreenshotFiles;
 import net.craftproxy.mod.client.screenshots.ScreenshotFiles.Shot;
 import net.craftproxy.mod.client.screenshots.ScreenshotTextures;
 import net.craftproxy.mod.client.screenshots.ScreenshotUploads;
-import net.craftproxy.mod.client.ui.Anim;
 import net.craftproxy.mod.client.ui.ContextMenu;
-import net.craftproxy.mod.client.ui.Hits;
 import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.ui.ScrollArea;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiDialog;
@@ -22,6 +21,7 @@ import net.craftproxy.mod.client.ui.UiScreen;
 import net.craftproxy.mod.client.ui.UiTextField;
 import net.craftproxy.mod.client.craftshot.CraftShotApi;
 import net.craftproxy.mod.client.ui.ZoomView;
+import net.craftproxy.mod.client.ui.layout.Space;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.ChatScreen;
@@ -37,6 +37,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import static net.craftproxy.mod.client.ui.layout.Nodes.*;
 
 /**
  * In-game screenshot manager: a gallery of {@code <gameDir>/screenshots}, a viewer with zoom and
@@ -95,8 +97,6 @@ public class ScreenshotsScreen extends UiScreen {
     // --- Gallery ---
     private int wx, wy, ww, wh, headerBottom;
     private final ScrollArea scroll = new ScrollArea();
-    private final Hits hits = new Hits();
-    private final Anim.Group<String> hover = new Anim.Group<>();
     private UiButton closeButton;
     private UiButton refreshButton;
     private UiButton folderButton;
@@ -175,15 +175,13 @@ public class ScreenshotsScreen extends UiScreen {
         wy = 8;
         headerBottom = wy + Theme.HEADER_HEIGHT;
 
-        closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, this::onClose).bounds(wx + ww - 24, wy + 6, 18, 18);
+        closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, this::onClose);
         refreshButton = UiButton.icon(Icon.RESET, UiButton.Style.GHOST, trs("refresh"), () -> {
             reload();
             showNotice(tr("notice.refreshed"), Icon.RESET, Theme.TEXT_SECONDARY);
-        }).bounds(closeButton.x - 22, wy + 6, 18, 18);
+        });
         Component folderLabel = tr("open_folder");
-        int folderW = UiButton.widthFor(this.font, folderLabel, Icon.FOLDER);
-        folderButton = new UiButton(folderLabel, Icon.FOLDER, UiButton.Style.SECONDARY, ScreenshotFiles::openFolder)
-                .bounds(refreshButton.x - 6 - folderW, wy + 6, folderW, 18);
+        folderButton = new UiButton(folderLabel, Icon.FOLDER, UiButton.Style.SECONDARY, ScreenshotFiles::openFolder);
         emptyFolderButton = new UiButton(folderLabel, Icon.FOLDER, UiButton.Style.PRIMARY, ScreenshotFiles::openFolder);
 
         String caption = captionField != null ? captionField.getValue() : "";
@@ -398,22 +396,14 @@ public class ScreenshotsScreen extends UiScreen {
         captionField.setValue("");
     }
 
-    private void drawSelectionBar(Gfx g, int x, int y, int w, int mx, int my) {
-        int h = SELECTION_BAR_H - 6;
-        UiRender.card(g, x, y, w, h, 4, Theme.SURFACE, Theme.BORDER_STRONG);
+    private void drawSelectionBar(int x, int y, int w) {
         String count = selected.isEmpty() ? trs("post.pick_hint")
                 : trs(selected.size() == 1 ? "post.selected_one" : "post.selected", selected.size(), GALLERY_MAX);
-        UiRender.text(g, this.font, count, x + 8, y + (h - 8) / 2, selected.isEmpty() ? Theme.TEXT_MUTED : Theme.TEXT);
-        int fieldX = x + 14 + this.font.width(count);
-        Component label = tr(posting ? "post.posting" : "post.button");
-        int bw = UiButton.widthFor(this.font, label, Icon.SEND);
-        postButton.setLabel(label);
-        cancelSelectionButton.bounds(x + w - 22, y + (h - 18) / 2, 18, 18);
-        postButton.bounds(cancelSelectionButton.x - 4 - bw, y + (h - 18) / 2, bw, 18);
-        captionField.setBounds(fieldX, y + (h - 18) / 2, postButton.x - 6 - fieldX, 18);
-        captionField.draw(g, mx, my);
-        drawButton(g, postButton, mx, my);
-        drawButton(g, cancelSelectionButton, mx, my);
+        postButton.setLabel(tr(posting ? "post.posting" : "post.button"));
+        row(text(count).color(selected.isEmpty() ? Theme.TEXT_MUTED : Theme.TEXT), field(captionField, 18, null).grow(),
+                button(postButton, 18), button(cancelSelectionButton, 18))
+                .gap(Space.S + Space.XS).pad(Space.M, 0, Space.S, 0).background(Theme.SURFACE, Space.RADIUS_M).border(Theme.BORDER_STRONG)
+                .draw(ui, x, y, w, SELECTION_BAR_H - 6);
     }
 
     /** Uploads the picked screenshots that are not on CraftShot yet, then makes them one post with the caption. */
@@ -545,10 +535,6 @@ public class ScreenshotsScreen extends UiScreen {
         showTooltip(text);
     }
 
-    void button(Gfx g, UiButton button, int mx, int my) {
-        drawButton(g, button, mx, my);
-    }
-
     void notice(Component text, Icon icon, int color) {
         showNotice(text, icon, color);
     }
@@ -621,7 +607,6 @@ public class ScreenshotsScreen extends UiScreen {
     @Override
     protected void drawBackdrop(Gfx g, int mx, int my) {
         poll();
-        hits.clear();
         if (mode != Mode.GALLERY && ClientCompat.isVisible(captionField.box)) captionField.setVisible(false);
         if (mode != Mode.EDITOR && ClientCompat.isVisible(editorTextField.box)) editorTextField.setVisible(false);
         if (mode == Mode.EDITOR && editor != null) {
@@ -638,7 +623,11 @@ public class ScreenshotsScreen extends UiScreen {
 
     private void drawGallery(Gfx g, int mx, int my) {
         drawWindow(g, wx, wy, ww, wh);
-        drawHeader(g, mx, my);
+        long total = 0;
+        for (Shot shot : shots) total += shot.size();
+        drawHeader(wx, wy, ww, null, Icon.CAMERA, tr("header"), 0, shots.isEmpty() ? ""
+                        : trs(shots.size() == 1 ? "summary.one" : "summary.many", shots.size(), ScreenshotFiles.formatSize(total)),
+                folderButton, refreshButton, closeButton);
 
         int gx = wx + 10;
         int gy = headerBottom + 8;
@@ -648,10 +637,11 @@ public class ScreenshotsScreen extends UiScreen {
         if (ClientCompat.isVisible(captionField.box) != selecting) captionField.setVisible(selecting);
         if (selecting) {
             gh -= SELECTION_BAR_H;
-            drawSelectionBar(g, gx, gy + gh + 4, gw, mx, my);
+            drawSelectionBar(gx, gy + gh + 4, gw);
         }
         if (shots.isEmpty()) {
-            drawEmpty(g, mx, my, gx, gy, gw, gh);
+            String key = Minecraft.getInstance().options.keyScreenshot.getTranslatedKeyMessage().getString();
+            emptyState(Icon.CAMERA, trs("empty.title"), trs("empty.hint", key), button(emptyFolderButton, 18)).draw(ui, gx, gy, gw, gh);
             return;
         }
 
@@ -689,37 +679,6 @@ public class ScreenshotsScreen extends UiScreen {
         scroll.end(g, mx, my);
     }
 
-    private void drawHeader(Gfx g, int mx, int my) {
-        Icon.CAMERA.draw(g, wx + 10, wy + 8, 2, Theme.TEXT);
-        Component title = tr("header").withStyle(s -> s.withBold(true));
-        UiRender.text(g, this.font, title, wx + 34, wy + 11, Theme.TEXT);
-        long total = 0;
-        for (Shot shot : shots) total += shot.size();
-        String summary = shots.isEmpty() ? "" : trs(shots.size() == 1 ? "summary.one" : "summary.many",
-                shots.size(), ScreenshotFiles.formatSize(total));
-        int sx = wx + 34 + this.font.width(title) + 8;
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, summary, folderButton.x - sx - 8), sx, wy + 11, Theme.TEXT_MUTED);
-        drawButton(g, folderButton, mx, my);
-        drawButton(g, refreshButton, mx, my);
-        drawButton(g, closeButton, mx, my);
-        UiRender.divider(g, wx + 1, wx + ww - 1, headerBottom - 1, Theme.BORDER);
-    }
-
-    private void drawEmpty(Gfx g, int mx, int my, int x, int y, int w, int h) {
-        int cx = x + w / 2;
-        int cy = y + h / 2 - 20;
-        Icon.CAMERA.drawCentered(g, cx, cy - 14, 3, Theme.TEXT_MUTED);
-        String title = trs("empty.title");
-        UiRender.text(g, this.font, Component.literal(title).withStyle(s -> s.withBold(true)),
-                cx - this.font.width(title) / 2, cy + 4, Theme.TEXT);
-        String hint = trs("empty.hint", Minecraft.getInstance().options.keyScreenshot.getTranslatedKeyMessage().getString());
-        UiRender.textCentered(g, this.font, hint, cx, cy + 18, Theme.TEXT_SECONDARY);
-        Component label = tr("open_folder");
-        int bw = UiButton.widthFor(this.font, label, Icon.FOLDER);
-        emptyFolderButton.bounds(cx - bw / 2, cy + 34, bw, 18);
-        drawButton(g, emptyFolderButton, mx, my);
-    }
-
     private void drawTile(Gfx g, int i, int x, int y, int w, int thumbH, int h, int thumbSide, int mx, int my) {
         Shot shot = shots.get(i);
         boolean hovered = scroll.contains(mx, my) && UiRender.inside(mx, my, x, y, w, h);
@@ -744,7 +703,7 @@ public class ScreenshotsScreen extends UiScreen {
             }
         }
         if (ScreenshotUploads.uploadedUrl(shot.path().toFile()) != null) {
-            UiRender.roundRect(g, tx + tw - 14, ty + 4, 10, 9, 2, 0xC0101218);
+            UiRender.roundRect(g, tx + tw - 14, ty + 4, 10, 9, 2, 0xC0101010);
             Icon.UPLOAD.drawCentered(g, tx + tw - 9, ty + 8, 1, Theme.SUCCESS);
         }
 
@@ -779,7 +738,7 @@ public class ScreenshotsScreen extends UiScreen {
             panning = false;
             view.reset();
         }
-        UiRender.fill(g, 0, 0, this.width, this.height, 0xE6050608);
+        UiRender.fill(g, 0, 0, this.width, this.height, 0xE6050505);
 
         int areaX = VIEW_SIDE, areaY = VIEW_TOP;
         int areaW = this.width - VIEW_SIDE * 2, areaH = this.height - VIEW_TOP - VIEW_BOTTOM;
@@ -803,11 +762,11 @@ public class ScreenshotsScreen extends UiScreen {
         UiRender.text(g, this.font, counter, counterX, 11, Theme.TEXT_SECONDARY);
         int nameX = backButton.x + backW + 8;
         String name = UiRender.ellipsize(this.font, shot.name(), Math.max(40, (counterX - nameX) / 2));
-        UiRender.text(g, this.font, Component.literal(name).withStyle(s -> s.withBold(true)), nameX, 11, Theme.TEXT);
+        UiRender.text(g, this.font, Component.literal(name).withStyle(s -> UiFont.bold(s)), nameX, 11, Theme.TEXT);
         StringBuilder details = new StringBuilder(ScreenshotFiles.formatDate(shot.modified()));
         if (size != null) details.append("  ·  ").append(size[0]).append(" × ").append(size[1]);
         details.append("  ·  ").append(ScreenshotFiles.formatSize(shot.size()));
-        int detailsX = nameX + this.font.width(Component.literal(name).withStyle(s -> s.withBold(true))) + 8;
+        int detailsX = nameX + this.font.width(Component.literal(name).withStyle(s -> UiFont.bold(s))) + 8;
         UiRender.text(g, this.font, UiRender.ellipsize(this.font, details.toString(), counterX - detailsX - 10), detailsX, 11, Theme.TEXT_MUTED);
 
         if (shots.size() > 1) {
@@ -927,13 +886,10 @@ public class ScreenshotsScreen extends UiScreen {
         }
         if (button == 0) {
             if (scroll.mouseClicked(mx, my)) return true;
-            if (closeButton.click(mx, my) || refreshButton.click(mx, my) || folderButton.click(mx, my)) return true;
             if (selecting()) {
-                if (postButton.click(mx, my) || cancelSelectionButton.click(mx, my)) return true;
                 if (captionField.box.isMouseOver(mx, my)) return false;
                 if (clickField(captionField, mx, my)) return true;
             }
-            if (shots.isEmpty() && emptyFolderButton.click(mx, my)) return true;
         }
         return hits.click(mx, my, button);
     }

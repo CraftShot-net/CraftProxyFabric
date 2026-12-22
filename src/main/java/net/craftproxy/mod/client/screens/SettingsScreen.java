@@ -9,8 +9,6 @@ import net.craftproxy.mod.client.config.Endpoints;
 import net.craftproxy.mod.client.craftshot.CraftShotApi;
 import net.craftproxy.mod.client.config.ClientSettings.Toggle;
 import net.craftproxy.mod.client.screenshots.ScreenshotUploads;
-import net.craftproxy.mod.client.ui.Anim;
-import net.craftproxy.mod.client.ui.Hits;
 import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.ui.ScrollArea;
 import net.craftproxy.mod.client.ui.Theme;
@@ -18,6 +16,10 @@ import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiRender;
 import net.craftproxy.mod.client.ui.UiScreen;
 import net.craftproxy.mod.client.ui.UiTextField;
+import net.craftproxy.mod.client.ui.layout.Box;
+import net.craftproxy.mod.client.ui.layout.NavList;
+import net.craftproxy.mod.client.ui.layout.Node;
+import net.craftproxy.mod.client.ui.layout.Space;
 import net.craftproxy.mod.client.voice.MicCapture;
 import net.craftproxy.mod.client.voice.Microphones;
 import net.craftproxy.mod.client.voice.VoicePlayer;
@@ -28,12 +30,14 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.TextColor;
-import net.minecraft.util.FormattedCharSequence;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+
+import static net.craftproxy.mod.client.ui.layout.Nodes.*;
 
 /**
  * CraftProxy settings: category sidebar on the left, a scrollable list of toggle cards on the right.
@@ -42,28 +46,46 @@ import java.util.Locale;
 public class SettingsScreen extends UiScreen {
     private static final String TRANSLATION_PREFIX = "screen.craftproxy.settings.";
 
+    /** Toggles that belong together; {@code key} names the heading above them, or is {@code null} for none. */
+    private record Group(String key, Toggle... toggles) {
+    }
+
     private enum Category {
-        PRIVACY("privacy", Icon.LOCK, Toggle.APPEAR_OFFLINE, Toggle.SHOW_MY_BADGE, Toggle.DISCORD_PRESENCE, Toggle.DISCORD_SHOW_SERVER, Toggle.WORLD_GROUPS, Toggle.CRAFTSHOT_TELEMETRY),
-        NOTIFICATIONS("notifications", Icon.BELL, Toggle.MESSAGE_TOASTS, Toggle.WORLD_INVITE_TOASTS, Toggle.FRIEND_STATUS_TOASTS, Toggle.FRIEND_SERVER_TOASTS, Toggle.CRAFTSHOT_TOASTS, Toggle.DESKTOP_NOTIFICATIONS, Toggle.TASKBAR_BADGE),
-        COSMETICS("cosmetics", Icon.CAPE, Toggle.SHOW_OWN_CAPE, Toggle.SHOW_OWN_NAMETAG, Toggle.SHOW_OTHER_CAPES, Toggle.SHOW_OTHER_BADGES),
-        SCREENSHOTS("screenshots", Icon.CAMERA, Toggle.SCREENSHOT_MANAGER_LINK, Toggle.SCREENSHOT_UPLOAD),
-        INTERFACE("interface", Icon.GRID, Toggle.MENU_BUTTONS, Toggle.COMPACT_MENU_BUTTONS, Toggle.CALL_OVERLAY),
-        /** No toggles: microphone choice and test, drawn by {@link #drawVoiceContent}. */
+        PRIVACY("privacy", Icon.LOCK,
+                new Group("visibility", Toggle.APPEAR_OFFLINE, Toggle.SHOW_MY_BADGE),
+                new Group("discord", Toggle.DISCORD_PRESENCE, Toggle.DISCORD_SHOW_SERVER),
+                new Group("worlds", Toggle.WORLD_GROUPS),
+                new Group("craftshot", Toggle.CRAFTSHOT_TELEMETRY)),
+        NOTIFICATIONS("notifications", Icon.BELL,
+                new Group("friends", Toggle.MESSAGE_TOASTS, Toggle.WORLD_INVITE_TOASTS, Toggle.FRIEND_STATUS_TOASTS, Toggle.FRIEND_SERVER_TOASTS),
+                new Group("craftshot", Toggle.CRAFTSHOT_TOASTS),
+                new Group("desktop", Toggle.DESKTOP_NOTIFICATIONS, Toggle.TASKBAR_BADGE)),
+        COSMETICS("cosmetics", Icon.CAPE,
+                new Group("own", Toggle.SHOW_OWN_CAPE, Toggle.SHOW_OWN_NAMETAG),
+                new Group("others", Toggle.SHOW_OTHER_CAPES, Toggle.SHOW_OTHER_BADGES)),
+        SCREENSHOTS("screenshots", Icon.CAMERA, new Group(null, Toggle.SCREENSHOT_MANAGER_LINK, Toggle.SCREENSHOT_UPLOAD)),
+        INTERFACE("interface", Icon.GRID,
+                new Group("menus", Toggle.MENU_BUTTONS, Toggle.COMPACT_MENU_BUTTONS),
+                new Group("calls", Toggle.CALL_OVERLAY)),
+        /** No toggles: microphone choice and test, drawn by {@link #voiceContent}. */
         VOICE("voice", Icon.MIC),
-        UPDATES("updates", Icon.RESET, Toggle.AUTO_UPDATE);
+        UPDATES("updates", Icon.RESET, new Group(null, Toggle.AUTO_UPDATE));
 
         final String key;
         final Icon icon;
+        final Group[] groups;
+        /** All toggles of the groups, in order. */
         final Toggle[] toggles;
 
-        Category(String key, Icon icon, Toggle... toggles) {
+        Category(String key, Icon icon, Group... groups) {
             this.key = key;
             this.icon = icon;
-            this.toggles = toggles;
+            this.groups = groups;
+            this.toggles = Arrays.stream(groups).flatMap(group -> Arrays.stream(group.toggles())).toArray(Toggle[]::new);
         }
     }
 
-    /** Voice settings the search finds; each is a card in {@link #drawVoiceContent}. */
+    /** Voice settings the search finds; each is a card in {@link #voiceContent}. */
     private static final String[] VOICE_SECTIONS = {"input", "test", "activation", "output"};
 
     /** A search hit: a toggle, or one of the {@link #VOICE_SECTIONS}. */
@@ -77,21 +99,16 @@ public class SettingsScreen extends UiScreen {
         }
     }
 
-    private static final int CATEGORY_H = 22;
-    private static final int LEGAL_LINKS = 3;
-    private static final int ROW_GAP = 6;
-    private static final int SWITCH_W = 22;
-    private static final int SWITCH_H = 12;
-    private static final int SEARCH_H = 18;
+    private static final int SEARCH_H = 20;
+    /** From the top of the window to the scrolled list, below the title. */
+    private static final int LIST_TOP = 34;
     private static final long FLASH_MS = 1500;
 
     private final Screen parent;
 
     // --- Layout ---
     private int wx, wy, ww, wh;
-    private int headerBottom;
     private int catW;
-    private int contentX, contentY, contentW, contentH;
 
     // --- State ---
     private Category activeCategory = Category.PRIVACY;
@@ -107,15 +124,11 @@ public class SettingsScreen extends UiScreen {
     private UiButton clearSearchButton;
     private UiButton closeButton;
     private final ScrollArea scroll = new ScrollArea();
-    private final Hits hits = new Hits();
-    private final Anim.Group<String> hover = new Anim.Group<>();
-    private final Anim.Group<Toggle> switches = new Anim.Group<>();
-    private final Anim categoryIndicator = new Anim();
+    private final NavList<Category> nav = new NavList<>();
 
     // --- Voice ---
     private static final int TEST_MS = 5000;
     private static final String TEST_KEY = "craftproxy:mic-test";
-    private static final int DEVICE_ROW_H = 20;
     /** Capture devices; {@code null} stands for the system default. */
     private final List<String> devices = new ArrayList<>();
     private MicCapture testCapture;
@@ -157,16 +170,9 @@ public class SettingsScreen extends UiScreen {
         this.wh = Math.min(320, this.height - 16);
         this.wx = (this.width - ww) / 2;
         this.wy = (this.height - wh) / 2;
-        this.headerBottom = wy + Theme.HEADER_HEIGHT;
 
-        this.catW = ww < 400 ? 100 : 128;
-        this.contentX = wx + catW + 12;
-        this.contentY = headerBottom + 10;
-        this.contentW = wx + ww - 12 - contentX;
-        this.contentH = wy + wh - 10 - contentY;
-
-        closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, this::onClose)
-                .bounds(wx + ww - 24, wy + 6, 18, 18);
+        this.catW = ww < 400 ? 104 : 132;
+        closeButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, null, this::onClose);
 
         // Search at the top of the sidebar; the clear button sits inside the field's right end.
         String search = searchField != null ? searchField.getValue() : "";
@@ -176,12 +182,9 @@ public class SettingsScreen extends UiScreen {
             scroll.scrollToTop();
             if (!value.isBlank() && activeCategory == Category.VOICE) stopTest();
         });
-        int fx = wx + 6, fy = headerBottom + 8, fw = catW - 12;
-        searchField.setBounds(fx, fy, fw, SEARCH_H);
-        searchField.box.setWidth(Math.max(10, searchField.box.getWidth() - 14));
         this.addRenderableWidget(searchField.box);
-        clearSearchButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, trs("search.clear"), this::clearSearch)
-                .bounds(fx + fw - 17, fy + 2, 14, 14);
+        clearSearchButton = UiButton.icon(Icon.CLOSE, UiButton.Style.GHOST, trs("search.clear"), this::clearSearch);
+        clearSearchButton.visible = false;
     }
 
     private String query() {
@@ -239,158 +242,110 @@ public class SettingsScreen extends UiScreen {
 
     @Override
     protected void drawBackdrop(Gfx g, int mx, int my) {
-        hits.clear();
         drawWindow(g, wx, wy, ww, wh);
-        drawHeader(g, mx, my);
-        drawCategories(g, mx, my);
-        drawContent(g, mx, my);
+        UiRender.verticalDivider(g, wx + catW, wy + 1, wy + wh - 1, Theme.DIVIDER);
+        sidebar().draw(ui, wx, wy, catW, wh);
+
+        int x = wx + catW + Space.L;
+        int w = ww - catW - Space.L * 2;
+        List<String> terms = terms(query());
+        List<Result> results = searchResults(terms);
+        ui.draw(titleRow(searching() ? tr("search.results", results.size()) : tr("category." + activeCategory.key), w), x, wy + Space.M, w);
+
+        Node content = searching() ? searchContent(results, terms)
+                : activeCategory == Category.VOICE ? voiceContent() : groupsContent();
+        ui.scroll(scroll, x, wy + LIST_TOP, w + Space.M, wh - LIST_TOP - Space.M, content);
     }
 
-    private void drawHeader(Gfx g, int mx, int my) {
-        Icon.GEAR.draw(g, wx + 11, wy + 8, 2, Theme.TEXT);
-        Component title = tr("header").withStyle(s -> s.withBold(true));
-        UiRender.text(g, this.font, title, wx + 32, wy + 11, Theme.TEXT);
+    /** Title of the page on the left, connection, version and the close button on the right. */
+    private Node titleRow(Component title, int w) {
         boolean connected = MCTunnelClient.apiToken != null;
-        String summary = trs(connected ? "summary.connected" : "summary.not_connected", modVersion());
-        int sx = wx + 32 + this.font.width(title) + 8;
-        UiRender.roundRect(g, sx, wy + 13, 3, 3, 1, connected ? Theme.ONLINE : Theme.OFFLINE);
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, summary, closeButton.x - sx - 16), sx + 7, wy + 11, Theme.TEXT_MUTED);
-        drawButton(g, closeButton, mx, my);
-        UiRender.divider(g, wx + 1, wx + ww - 1, headerBottom - 1, Theme.BORDER);
+        Component summary = tr(connected ? "summary.connected" : "summary.not_connected", modVersion());
+        Node heading = text(title).title().grow();
+        Node status = row(dot(connected ? Theme.ONLINE : Theme.OFFLINE), text(summary).small().secondary()).gap(Space.S);
+        // Narrow windows have no room for it next to the title.
+        boolean fits = heading.width(ui) + status.width(ui) + HEADER_BUTTON + Space.M * 3 <= w;
+        return row(heading, fits ? status : null, button(closeButton, HEADER_BUTTON)).pad(Space.XS, 0, 0, 0);
     }
 
-    private void drawCategories(Gfx g, int mx, int my) {
-        int top = headerBottom;
-        int bottom = wy + wh - 1;
-        UiRender.roundRect(g, wx + 1, top, catW - 1, bottom - top, 5, Theme.SIDEBAR);
-        UiRender.fill(g, wx + 1, top, wx + catW, top + 6, Theme.SIDEBAR);
-        UiRender.fill(g, wx + catW - 6, top, wx + catW, bottom, Theme.SIDEBAR);
-        UiRender.fill(g, wx + catW, top, wx + catW + 1, bottom, Theme.BORDER);
-
-        searchField.draw(g, mx, my);
-        clearSearchButton.visible = !searchField.getValue().isEmpty();
-        if (clearSearchButton.visible) drawButton(g, clearSearchButton, mx, my);
-
-        int x = wx + 6;
-        int w = catW - 12;
-        Category[] categories = Category.values();
-        // Small windows and large GUI scales: drop the heading and move the categories closer together,
-        // so they never run into the legal links below.
-        int legalTop = bottom - 16 - LEGAL_LINKS * 11;
-        int listTop = top + 48;
-        boolean compact = listTop + categories.length * CATEGORY_H > legalTop - 4;
-        if (compact) listTop = top + 32;
-        else UiRender.text(g, this.font, trs("categories").toUpperCase(Locale.ROOT), wx + 10, top + 34, Theme.TEXT_MUTED);
-        int step = Math.max(12, Math.min(CATEGORY_H, (legalTop - 4 - listTop) / categories.length));
-        int rowH = step - (step < CATEGORY_H ? 1 : 2);
+    private Node sidebar() {
+        List<NavList.Item<Category>> items = new ArrayList<>();
+        for (Category category : Category.values()) {
+            items.add(new NavList.Item<>(category, category.icon, trs("category." + category.key)));
+        }
         // While searching the results span every category, so none is marked as selected.
-        boolean searching = searching();
-
-        for (int i = 0; i < categories.length; i++) {
-            int y = listTop + i * step;
-            boolean active = !searching && categories[i] == activeCategory;
-            float t = hover.update("cat:" + categories[i].key, !active && UiRender.inside(mx, my, x, y, w, rowH));
-            if (t > 0.01F) UiRender.roundRect(g, x, y, w, rowH, 4, Theme.mix(Theme.SIDEBAR, Theme.SURFACE_HOVER, t));
-        }
-
-        // Selection highlight slides between categories.
-        float indicator = categoryIndicator.update(activeCategory.ordinal(), 18.0F);
-        if (!searching) {
-            int iy = listTop + Math.round(indicator * step);
-            UiRender.roundRect(g, x, iy, w, rowH, 4, Theme.SURFACE_ACTIVE);
-            UiRender.roundRect(g, x, iy + rowH / 4, 2, rowH - rowH / 4 * 2, 1, Theme.ACCENT);
-        }
-
-        for (int i = 0; i < categories.length; i++) {
-            Category category = categories[i];
-            int y = listTop + i * step;
-            boolean active = !searching && category == activeCategory;
-            category.icon.drawCentered(g, x + 11, y + rowH / 2, 1, active ? Theme.ACCENT_HOVER : Theme.TEXT_MUTED);
-            UiRender.text(g, this.font, UiRender.ellipsize(this.font, trs("category." + category.key), w - 28), x + 21, y + (rowH - 8) / 2, active ? Theme.TEXT : Theme.TEXT_SECONDARY);
-            hits.add(x, y, w, rowH, () -> {
-                if (category != activeCategory || searching()) {
-                    UiButton.playClick();
-                    searchField.setValue("");
-                    selectCategory(category);
-                }
-            });
-        }
+        Node categories = nav.node(items, searching() ? null : activeCategory, category -> {
+            searchField.setValue("");
+            selectCategory(category);
+        }).grow();
 
         // Legal pages, like other mods with online services: CraftProxy's imprint and privacy policy, and CraftShot's for
         // friends, chat, screenshots and in-game CraftShot
         String craftProxy = Endpoints.craftProxyWebsite();
-        String[][] links = {
-                {trs("legal.imprint"), craftProxy + "/imprint"},
-                {trs("legal.privacy_craftproxy"), craftProxy + "/privacy-policy"},
-                {trs("legal.privacy_craftshot"), Endpoints.craftShot() + "/privacy-policy?lang=" + CraftShotApi.language()},
-        };
-        int ly = legalTop;
-        for (String[] link : links) {
-            String label = UiRender.ellipsize(this.font, link[0], catW - 16);
-            int lw = this.font.width(label);
-            boolean hovered = UiRender.inside(mx, my, wx + 9, ly - 1, lw + 2, 10);
-            UiRender.text(g, this.font, label, wx + 10, ly, hovered ? Theme.TEXT : Theme.TEXT_MUTED);
-            if (hovered) {
-                UiRender.fill(g, wx + 10, ly + 9, wx + 10 + lw, ly + 10, Theme.TEXT);
-                showTooltip(link[1]);
-            }
-            String url = link[1];
-            hits.add(wx + 9, ly - 1, lw + 2, 10, () -> {
-                UiButton.playClick();
-                ClientCompat.openLink(this, url);
-            });
-            ly += 11;
-        }
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, "CraftProxy " + modVersion(), catW - 16), wx + 10, bottom - 14, Theme.withAlpha(Theme.TEXT_MUTED, 0xA0));
+        Node legal = column(
+                legalLink("legal.imprint", craftProxy + "/imprint"),
+                legalLink("legal.privacy_craftproxy", craftProxy + "/privacy-policy"),
+                legalLink("legal.privacy_craftshot", Endpoints.craftShot() + "/privacy-policy?lang=" + CraftShotApi.language()))
+                .gap(Space.S).pad(Space.S, 0);
+        return column(
+                column(text(tr("header")).title()).pad(Space.S, Space.S, 0, Space.S),
+                field(searchField, SEARCH_H, clearSearchButton),
+                categories,
+                legal).gap(Space.M).pad(Space.M);
     }
 
-    private void drawContent(Gfx g, int mx, int my) {
-        if (searching()) {
-            drawSearchResults(g, mx, my);
-            return;
-        }
-        Component title = tr("category." + activeCategory.key).withStyle(s -> s.withBold(true));
-        UiRender.text(g, this.font, title, contentX + 2, contentY + 2, Theme.TEXT);
-        if (activeCategory == Category.VOICE) {
-            drawVoiceContent(g, mx, my);
-            return;
-        }
+    private Node legalLink(String key, String url) {
+        return link(key, text(tr(key)).small(), url, u -> ClientCompat.openLink(this, url));
+    }
 
-        int top = contentY + 18;
-        scroll.setBounds(contentX, top, contentW, contentY + contentH - top);
-
-        int rowW = contentW - 6;
-        int textW = rowW - 20 - SWITCH_W - 12;
-        int total = 0;
-        for (Toggle toggle : activeCategory.toggles) total += rowHeight(toggle, textW) + ROW_GAP;
-        scroll.setContentHeight(Math.max(0, total - ROW_GAP + 2));
-        scroll.update();
-
-        scroll.begin(g);
-        hits.clip(scroll.x, scroll.y, scroll.w, scroll.h);
-        boolean inList = scroll.contains(mx, my);
-        int y = top + 1 - scroll.offset();
-        for (Toggle toggle : activeCategory.toggles) {
-            int h = rowHeight(toggle, textW);
-            jumpIfTarget(toggle, y - (top + 1 - scroll.offset()), h);
-            if (y + h >= top && y <= top + scroll.h) {
-                drawRow(g, toggle, contentX, y, rowW, h, textW, inList && UiRender.inside(mx, my, contentX, y, rowW, h));
+    /** The settings of the active category: one card per group. */
+    private Node groupsContent() {
+        Box page = column().gap(Space.L);
+        for (Group group : activeCategory.groups) {
+            Box card = card();
+            for (Toggle toggle : group.toggles()) {
+                if (toggle != group.toggles()[0]) card.add(divider());
+                card.add(toggleRow(toggle));
             }
-            y += h + ROW_GAP;
+            page.add(column(group.key() == null ? null : heading(text(tr("group." + group.key()))), card));
         }
-        hits.clearClip();
-        scroll.end(g, mx, my);
+        return page;
+    }
+
+    /** Name, description and switch of a setting. */
+    private Node toggleRow(Toggle toggle) {
+        boolean available = isAvailable(toggle);
+        Box row = row(column(
+                text(tr("option." + toggle.key)).bold().color(available ? Theme.TEXT : Theme.TEXT_MUTED),
+                text(tr("option." + toggle.key + ".description")).small().wrap().color(descriptionColor(available))).gap(Space.S).grow(),
+                toggle(toggle.key, ClientSettings.get(toggle), available))
+                .gap(Space.L).pad(Space.L, Space.M).inset(1).background(0, Space.RADIUS_L);
+        if (available) row.hover("row:" + toggle.key, Theme.SURFACE_HOVER).onPress(() -> flip(toggle));
+        else row.tooltip(trs("option." + toggle.key + ".unavailable"));
+        return jumpable(toggle, row);
+    }
+
+    private static int descriptionColor(boolean available) {
+        return available ? Theme.TEXT_SECONDARY : Theme.withAlpha(Theme.TEXT_MUTED, 0xA0);
+    }
+
+    private static void flip(Toggle toggle) {
+        ClientSettings.set(toggle, !ClientSettings.get(toggle));
     }
 
     // --- Jumping to a setting from the search ---
 
-    /** Scrolls the jump target into the middle of the view once its card is laid out at {@code contentTop}. */
-    private void jumpIfTarget(Object setting, int contentTop, int height) {
-        if (jumpTarget == null || !jumpTarget.equals(setting)) return;
-        jumpTarget = null;
-        scroll.center(contentTop, height);
-        flashTarget = setting;
-        flashAt = System.currentTimeMillis();
+    /** Lets the search jump to {@code node}: scrolls it into the middle of the view and frames it for a moment. */
+    private Node jumpable(Object setting, Box node) {
+        float flash = flash(setting);
+        if (flash > 0.0F) node.border(Theme.withAlpha(Theme.ACCENT, Math.round(0xFF * flash)));
+        return node.onPlaced((y, h) -> {
+            if (jumpTarget == null || !jumpTarget.equals(setting)) return;
+            jumpTarget = null;
+            scroll.center(y - scroll.y + scroll.offset(), h);
+            flashTarget = setting;
+            flashAt = System.currentTimeMillis();
+        });
     }
 
     /** 1 right after jumping to {@code setting}, fading to 0. */
@@ -402,12 +357,6 @@ public class SettingsScreen extends UiScreen {
             return 0.0F;
         }
         return t;
-    }
-
-    /** Accent frame over a card that was just jumped to. */
-    private void drawFlash(Gfx g, Object setting, int x, int y, int w, int h) {
-        float f = flash(setting);
-        if (f > 0.0F) UiRender.roundBorder(g, x, y, w, h, 5, Theme.withAlpha(Theme.ACCENT, Math.round(0xFF * f)));
     }
 
     // --- Search ---
@@ -467,103 +416,36 @@ public class SettingsScreen extends UiScreen {
         return out;
     }
 
-    private void drawSearchResults(Gfx g, int mx, int my) {
-        List<String> terms = terms(query());
-        List<Result> results = searchResults(terms);
-        Component title = tr("search.results", results.size()).withStyle(s -> s.withBold(true));
-        UiRender.text(g, this.font, title, contentX + 2, contentY + 2, Theme.TEXT);
-
-        int top = contentY + 18;
-        scroll.setBounds(contentX, top, contentW, contentY + contentH - top);
-        if (results.isEmpty()) {
-            List<FormattedCharSequence> lines = this.font.split(tr("search.none", query()), contentW - 20);
-            int ty = top + 20;
-            for (FormattedCharSequence line : lines) {
-                UiRender.text(g, this.font, line, contentX + (contentW - this.font.width(line)) / 2, ty, Theme.TEXT_MUTED);
-                ty += 10;
-            }
-            return;
-        }
-
-        int rowW = contentW - 6;
-        int textW = rowW - 20 - SWITCH_W - 12;
-        List<List<FormattedCharSequence>> descriptions = new ArrayList<>();
-        int total = 0;
-        for (Result result : results) {
-            List<FormattedCharSequence> lines = this.font.split(highlighted(trs(result.titleKey() + ".description"), terms), textW);
-            descriptions.add(lines);
-            total += searchRowHeight(lines) + ROW_GAP;
-        }
-        scroll.setContentHeight(Math.max(0, total - ROW_GAP + 2));
-        scroll.update();
-
-        scroll.begin(g);
-        hits.clip(scroll.x, scroll.y, scroll.w, scroll.h);
-        boolean inList = scroll.contains(mx, my);
-        int y = top + 1 - scroll.offset();
-        for (int i = 0; i < results.size(); i++) {
-            Result result = results.get(i);
-            List<FormattedCharSequence> lines = descriptions.get(i);
-            int h = searchRowHeight(lines);
-            if (y + h >= top && y <= top + scroll.h) {
-                drawSearchRow(g, result, terms, lines, contentX, y, rowW, h, inList, mx, my);
-            }
-            y += h + ROW_GAP;
-        }
-        hits.clearClip();
-        scroll.end(g, mx, my);
+    private Node searchContent(List<Result> results, List<String> terms) {
+        if (results.isEmpty()) return column(text(tr("search.none", query())).muted().wrap().centered()).pad(Space.L, Space.XL);
+        Box page = column().gap(Space.M);
+        for (Result result : results) page.add(resultCard(result, terms));
+        return page;
     }
 
-    private static int searchRowHeight(List<FormattedCharSequence> description) {
-        return 8 + 12 + 10 + description.size() * 10 + 6;
-    }
-
-    /** A result card: its category above the name, the switch on the right; the rest of the card jumps to the setting. */
-    private void drawSearchRow(Gfx g, Result result, List<String> terms, List<FormattedCharSequence> description,
-                               int x, int y, int w, int h, boolean inList, int mx, int my) {
+    /** A result: its category above the name, the switch on the right; the rest of the card jumps to the setting. */
+    private Node resultCard(Result result, List<String> terms) {
         Toggle toggle = result.toggle;
         boolean available = toggle == null || isAvailable(toggle);
-        int sx = x + w - 10 - SWITCH_W;
-        int sy = y + (h - SWITCH_H) / 2;
-        boolean overSwitch = toggle != null && inList && UiRender.inside(mx, my, sx - 4, sy - 4, SWITCH_W + 8, SWITCH_H + 8);
-        boolean hovered = inList && UiRender.inside(mx, my, x, y, w, h);
-        float t = hover.update("result:" + result.titleKey(), hovered && !overSwitch);
-
-        UiRender.card(g, x, y, w, h, 5, Theme.mix(Theme.SURFACE, Theme.SURFACE_HOVER, t), Theme.mix(Theme.BORDER, Theme.BORDER_STRONG, t));
-
-        result.category.icon.draw(g, x + 10, y + 8, 1, Theme.TEXT_MUTED);
-        String category = trs("category." + result.category.key).toUpperCase(Locale.ROOT);
-        UiRender.text(g, this.font, UiRender.ellipsize(this.font, category, w - 40 - SWITCH_W), x + 10 + result.category.icon.width + 4, y + 8, Theme.TEXT_MUTED);
-
-        int titleColor = available ? Theme.TEXT : Theme.TEXT_MUTED;
-        int descColor = available ? Theme.TEXT_SECONDARY : Theme.withAlpha(Theme.TEXT_MUTED, 0xA0);
-        UiRender.text(g, this.font, highlighted(trs(result.titleKey()), terms).withStyle(s -> s.withBold(true)), x + 10, y + 20, titleColor);
-        int ly = y + 32;
-        for (FormattedCharSequence line : description) {
-            UiRender.text(g, this.font, line, x + 10, ly, descColor);
-            ly += 10;
-        }
-
-        hits.add(x, y, w, h, () -> jumpTo(result));
-        if (toggle != null) {
-            drawSwitch(g, toggle, sx, sy, available, overSwitch ? 1.0F : 0.0F);
-            if (available) {
-                hits.add(sx - 4, sy - 4, SWITCH_W + 8, SWITCH_H + 8, () -> {
-                    UiButton.playClick();
-                    ClientSettings.set(toggle, !ClientSettings.get(toggle));
-                });
-            }
-            if (overSwitch && !available) showTooltip(trs("option." + toggle.key + ".unavailable"));
-            else if (hovered && !overSwitch) showTooltip(trs("search.jump"));
+        Node category = row(icon(result.category.icon, Theme.TEXT_MUTED), text(tr("category." + result.category.key)).small().muted().grow()).gap(Space.S);
+        Node control;
+        if (toggle == null) {
+            control = icon(Icon.CHEVRON_RIGHT, Theme.TEXT_MUTED);
         } else {
-            Icon.CHEVRON_RIGHT.drawCentered(g, x + w - 14, y + h / 2, 1, hovered ? Theme.TEXT : Theme.TEXT_MUTED);
-            if (hovered) showTooltip(trs("search.jump"));
+            Box area = row(toggle(toggle.key, ClientSettings.get(toggle), available)).pad(Space.S);
+            control = available ? area.onPress(() -> flip(toggle)) : area.tooltip(trs("option." + toggle.key + ".unavailable"));
         }
+        return row(column(
+                category,
+                text(highlighted(trs(result.titleKey()), terms)).bold().color(available ? Theme.TEXT : Theme.TEXT_MUTED),
+                text(highlighted(trs(result.titleKey() + ".description"), terms)).small().wrap().color(descriptionColor(available))).gap(Space.S).grow(),
+                control)
+                .pad(Space.L, Space.M).background(Theme.SURFACE, Space.RADIUS_L).border(Theme.BORDER)
+                .hover("result:" + result.titleKey(), Theme.SURFACE_HOVER).tooltip(trs("search.jump")).onPress(() -> jumpTo(result));
     }
 
     /** Opens the result's category, clears the search and scrolls to the setting, which lights up briefly. */
     private void jumpTo(Result result) {
-        UiButton.playClick();
         searchField.setValue("");
         this.setFocused(null);
         selectCategory(result.category);
@@ -595,7 +477,7 @@ public class SettingsScreen extends UiScreen {
         }
     }
 
-    private void drawVoiceContent(Gfx g, int mx, int my) {
+    private Node voiceContent() {
         // The test records a few seconds and then plays them back.
         if (testCapture != null && !testCapture.running()) {
             short[] samples = testCapture.finish();
@@ -603,152 +485,94 @@ public class SettingsScreen extends UiScreen {
             VoicePlayer.play(TEST_KEY, new Wav.Clip(samples, MicCapture.SAMPLE_RATE));
         }
         if (devices.isEmpty()) refreshDevices();
+        return column(
+                column(heading(text(tr("voice.input"))), microphones()),
+                voiceCard("test", testButton(), testMeter()),
+                voiceCard("activation", text(VoiceSettings.thresholdDb() + " dB").secondary(), thresholdSlider()),
+                voiceCard("output", null, null)).gap(Space.L);
+    }
 
-        int top = contentY + 18;
-        scroll.setBounds(contentX, top, contentW, contentY + contentH - top);
-        int rowW = contentW - 6;
-        int textW = rowW - 20;
-        List<FormattedCharSequence> testText = this.font.split(tr("voice.test.description"), textW - 70);
-        List<FormattedCharSequence> outputText = this.font.split(tr("voice.output.description"), textW);
-        int testH = 10 + 10 + testText.size() * 10 + 4 + 10 + 8;
-        List<FormattedCharSequence> gateText = this.font.split(tr("voice.activation.description"), textW);
-        int gateH = 10 + 10 + gateText.size() * 10 + 4 + 14 + 8;
-        int outputH = 10 + 10 + outputText.size() * 10 + 6;
-        int total = 12 + devices.size() * (DEVICE_ROW_H + 2) + 8 + testH + ROW_GAP + gateH + ROW_GAP + outputH;
-        scroll.setContentHeight(total);
-        scroll.update();
+    /** Card with name and description of a voice setting; {@code side} next to the name, {@code control} below. */
+    private Node voiceCard(String section, Node side, Node control) {
+        return jumpable(section, card(
+                row(text(tr("voice." + section)).bold().grow(), side),
+                text(tr("voice." + section + ".description")).small().secondary().wrap(),
+                control).gap(Space.S).pad(Space.L, Space.M));
+    }
 
-        scroll.begin(g);
-        hits.clip(scroll.x, scroll.y, scroll.w, scroll.h);
-        boolean inList = scroll.contains(mx, my);
-        int x = contentX;
-        int y = top + 1 - scroll.offset();
-        int contentTop = y;
-
-        jumpIfTarget("input", y - contentTop, 12 + devices.size() * (DEVICE_ROW_H + 2));
-        UiRender.text(g, this.font, trs("voice.input").toUpperCase(Locale.ROOT), x + 2, y, flash("input") > 0.0F ? Theme.ACCENT_HOVER : Theme.TEXT_MUTED);
-        y += 12;
+    private Node microphones() {
         String setting = Microphones.selectedSetting();
         boolean settingMissing = setting != null && !devices.contains(setting);
+        Box card = card();
         for (String device : devices) {
             boolean picked = device == null ? (setting == null || settingMissing) : device.equals(setting);
-            boolean hovered = inList && UiRender.inside(mx, my, x, y, rowW, DEVICE_ROW_H);
-            float t = hover.update("mic:" + device, hovered && !picked);
-            int bg = picked ? Theme.SURFACE_ACTIVE : Theme.mix(Theme.SURFACE, Theme.SURFACE_HOVER, t);
-            UiRender.card(g, x, y, rowW, DEVICE_ROW_H, 4, bg, picked ? Theme.ACCENT : Theme.BORDER);
-            // Radio dot
-            UiRender.roundRect(g, x + 8, y + 6, 8, 8, 4, picked ? Theme.ACCENT : Theme.BORDER_STRONG);
-            if (picked) UiRender.roundRect(g, x + 10, y + 8, 4, 4, 2, Theme.TEXT_ON_ACCENT);
             String label = device == null
                     ? trs("voice.default", Microphones.displayName(Microphones.systemDefault()))
                     : Microphones.displayName(device);
-            UiRender.text(g, this.font, UiRender.ellipsize(this.font, label, rowW - 30), x + 22, y + 6, picked ? Theme.TEXT : Theme.TEXT_SECONDARY);
+            if (device != devices.get(0)) card.add(divider());
+            Box row = row(radio(picked), text(label).color(picked ? Theme.TEXT : Theme.TEXT_SECONDARY).grow())
+                    .pad(Space.L, Space.S + Space.XS).inset(1).background(0, Space.RADIUS_L);
             if (!picked) {
-                hits.add(x, y, rowW, DEVICE_ROW_H, () -> {
-                    UiButton.playClick();
+                row.hover("mic:" + device, Theme.SURFACE_HOVER).onPress(() -> {
                     Microphones.select(device);
                     if (testCapture != null) startTest();
                 });
             }
-            y += DEVICE_ROW_H + 2;
+            card.add(row);
         }
-        if (devices.size() == 1) {
-            UiRender.text(g, this.font, trs("voice.no_devices"), x + 2, y + 2, Theme.WARNING);
-        }
-        y += 8;
+        if (devices.size() == 1) card.add(column(text(tr("voice.no_devices")).color(Theme.WARNING)).pad(Space.L, Space.S));
+        return jumpable("input", card);
+    }
 
-        // Test card: title, description, button and a level meter
-        jumpIfTarget("test", y - contentTop, testH);
-        UiRender.card(g, x, y, rowW, testH, 5, Theme.SURFACE, Theme.BORDER);
-        drawFlash(g, "test", x, y, rowW, testH);
-        UiRender.text(g, this.font, tr("voice.test").withStyle(st -> st.withBold(true)), x + 10, y + 9, Theme.TEXT);
-        int ly = y + 21;
-        for (FormattedCharSequence line : testText) {
-            UiRender.text(g, this.font, line, x + 10, ly, Theme.TEXT_SECONDARY);
-            ly += 10;
-        }
-        boolean recordingTest = testCapture != null;
-        boolean playingTest = VoicePlayer.isPlaying(TEST_KEY);
-        String buttonLabel = trs(recordingTest || playingTest ? "voice.test.stop" : "voice.test.start");
-        int bw = this.font.width(buttonLabel) + 16;
-        int bx = x + rowW - 10 - bw, by = y + 8;
-        boolean buttonHovered = inList && UiRender.inside(mx, my, bx, by, bw, 16);
-        int buttonColor = recordingTest || playingTest ? Theme.DANGER : Theme.ACCENT;
-        UiRender.roundRect(g, bx, by, bw, 16, 3, buttonHovered ? Theme.mix(buttonColor, 0xFFFFFFFF, 0.12F) : buttonColor);
-        UiRender.textCentered(g, this.font, buttonLabel, bx + bw / 2, by + 4, Theme.TEXT_ON_ACCENT);
-        hits.add(bx, by, bw, 16, () -> {
-            UiButton.playClick();
-            if (testCapture != null || VoicePlayer.isPlaying(TEST_KEY)) stopTest();
-            else startTest();
+    private boolean testing() {
+        return testCapture != null || VoicePlayer.isPlaying(TEST_KEY);
+    }
+
+    private Node testButton() {
+        return button("mic-test", tr(testing() ? "voice.test.stop" : "voice.test.start"), null,
+                testing() ? UiButton.Style.DANGER : UiButton.Style.PRIMARY, false, null, 16, () -> {
+                    if (testing()) stopTest();
+                    else startTest();
+                });
+    }
+
+    /** Level while recording, with a thin line for the progress of recording or playback. */
+    private Node testMeter() {
+        boolean recording = testCapture != null;
+        boolean playing = VoicePlayer.isPlaying(TEST_KEY);
+        float level = recording ? (float) Math.sqrt(testCapture.level()) : 0.0F;
+        float progress = recording ? Math.min(1.0F, testCapture.recordedMs() / (float) TEST_MS)
+                : playing ? VoicePlayer.progress(TEST_KEY) : 0.0F;
+        Node status = recording ? text(tr("voice.test.recording", (TEST_MS - testCapture.recordedMs() + 999) / 1000)).small().color(Theme.DANGER_HOVER)
+                : playing ? text(tr("voice.test.playing")).small().secondary() : null;
+        return column(status, custom(0, 10, (u, x, y, w, h) -> {
+            UiRender.roundRect(u.g, x, y, w, 6, 3, Theme.SURFACE_ACTIVE);
+            int levelW = Math.round(w * level);
+            if (levelW > 0) UiRender.roundRect(u.g, x, y, levelW, 6, 3, level > 0.85F ? Theme.WARNING : Theme.SUCCESS);
+            UiRender.fill(u.g, x, y + 8, x + Math.round(w * progress), y + 9, recording ? Theme.DANGER : Theme.ACCENT);
+        })).gap(Space.S);
+    }
+
+    /** The threshold on a dB scale; during the test the live level runs under it. */
+    private Node thresholdSlider() {
+        return custom(0, 14, (u, x, y, w, h) -> {
+            gateX = x;
+            gateW = w;
+            float range = VoiceSettings.MAX_DB - VoiceSettings.MIN_DB;
+            int threshold = VoiceSettings.thresholdDb();
+            int handle = x + Math.round(w * (threshold - VoiceSettings.MIN_DB) / range);
+            // Below the threshold stays silent (dim), above it is sent (green)
+            UiRender.roundRect(u.g, x, y + 3, w, 8, 4, Theme.SURFACE_ACTIVE);
+            float liveDb = testCapture != null ? VoiceSettings.toDb(testCapture.level()) : VoiceSettings.MIN_DB;
+            int live = Math.round(w * (liveDb - VoiceSettings.MIN_DB) / range);
+            if (live > 0) UiRender.roundRect(u.g, x, y + 3, live, 8, 4, liveDb >= threshold ? Theme.SUCCESS : Theme.TEXT_MUTED);
+            UiRender.roundRect(u.g, handle - 1, y, 3, h, 1, Theme.TEXT);
+            if (u.hovered(x, y, w, h)) u.tooltip(trs("voice.activation.tooltip"));
+            u.hits.add(x - Space.XS, y, w + Space.S, h, (mouseX, mouseY) -> {
+                gateDrag = true;
+                setGate(mouseX);
+            }, null);
         });
-
-        int meterY = ly + 4;
-        int meterW = rowW - 20;
-        float level = recordingTest ? (float) Math.sqrt(testCapture.level()) : 0.0F;
-        float progress = recordingTest ? Math.min(1.0F, testCapture.recordedMs() / (float) TEST_MS)
-                : playingTest ? VoicePlayer.progress(TEST_KEY) : 0.0F;
-        UiRender.roundRect(g, x + 10, meterY, meterW, 6, 3, Theme.INPUT);
-        int levelW = Math.round(meterW * level);
-        if (levelW > 0) UiRender.roundRect(g, x + 10, meterY, levelW, 6, 3, level > 0.85F ? Theme.WARNING : Theme.SUCCESS);
-        // Thin line under the meter: recording, then playback progress.
-        UiRender.fill(g, x + 10, meterY + 8, x + 10 + Math.round(meterW * progress), meterY + 9, recordingTest ? Theme.DANGER : Theme.ACCENT);
-        String status = recordingTest ? trs("voice.test.recording", (TEST_MS - testCapture.recordedMs() + 999) / 1000)
-                : playingTest ? trs("voice.test.playing") : "";
-        if (!status.isEmpty()) UiRender.textRight(g, this.font, status, x + rowW - 10, meterY - 10, recordingTest ? Theme.DANGER_HOVER : Theme.ACCENT_HOVER);
-        y += testH + ROW_GAP;
-
-        // Voice activation: the threshold on a dB scale; during the test the live level runs under it
-        jumpIfTarget("activation", y - contentTop, gateH);
-        UiRender.card(g, x, y, rowW, gateH, 5, Theme.SURFACE, Theme.BORDER);
-        drawFlash(g, "activation", x, y, rowW, gateH);
-        UiRender.text(g, this.font, tr("voice.activation").withStyle(st -> st.withBold(true)), x + 10, y + 9, Theme.TEXT);
-        int threshold = VoiceSettings.thresholdDb();
-        UiRender.textRight(g, this.font, threshold + " dB", x + rowW - 10, y + 9, Theme.TEXT_SECONDARY);
-        ly = y + 21;
-        for (FormattedCharSequence line : gateText) {
-            UiRender.text(g, this.font, line, x + 10, ly, Theme.TEXT_SECONDARY);
-            ly += 10;
-        }
-        int gx = x + 10, gy = ly + 4, gw = rowW - 20;
-        gateX = gx;
-        gateW = gw;
-        float range = VoiceSettings.MAX_DB - VoiceSettings.MIN_DB;
-        int tx = gx + Math.round(gw * (threshold - VoiceSettings.MIN_DB) / range);
-        // Below the threshold stays silent (dim), above it is sent (green)
-        UiRender.roundRect(g, gx, gy + 3, gw, 8, 4, Theme.INPUT);
-        float liveDb = recordingTest ? VoiceSettings.toDb(testCapture.level()) : VoiceSettings.MIN_DB;
-        int lx = gx + Math.round(gw * (liveDb - VoiceSettings.MIN_DB) / range);
-        if (lx > gx) UiRender.roundRect(g, gx, gy + 3, lx - gx, 8, 4, liveDb >= threshold ? Theme.SUCCESS : Theme.TEXT_MUTED);
-        UiRender.fill(g, tx - 1, gy, tx + 1, gy + 14, Theme.TEXT);
-        boolean gateHovered = inList && UiRender.inside(mx, my, gx - 3, gy - 2, gw + 6, 18);
-        if (gateHovered) showTooltip(trs("voice.activation.tooltip"));
-        hits.add(gx - 3, gy - 2, gw + 6, 18, (cx, cy) -> {
-            gateDrag = true;
-            setGate(cx);
-        }, null);
-        y += gateH + ROW_GAP;
-
-        // Output: Minecraft already lets the player pick it
-        jumpIfTarget("output", y - contentTop, outputH);
-        UiRender.card(g, x, y, rowW, outputH, 5, Theme.SURFACE, Theme.BORDER);
-        drawFlash(g, "output", x, y, rowW, outputH);
-        UiRender.text(g, this.font, tr("voice.output").withStyle(st -> st.withBold(true)), x + 10, y + 9, Theme.TEXT);
-        ly = y + 21;
-        for (FormattedCharSequence line : outputText) {
-            UiRender.text(g, this.font, line, x + 10, ly, Theme.TEXT_SECONDARY);
-            ly += 10;
-        }
-
-        hits.clearClip();
-        scroll.end(g, mx, my);
-    }
-
-    private List<FormattedCharSequence> description(Toggle toggle, int textW) {
-        return this.font.split(tr("option." + toggle.key + ".description"), textW);
-    }
-
-    private int rowHeight(Toggle toggle, int textW) {
-        return 10 + 10 + description(toggle, textW).size() * 10 + 6;
     }
 
     /** Settings that only matter while another one is on. */
@@ -758,45 +582,6 @@ public class SettingsScreen extends UiScreen {
         if (toggle == Toggle.COMPACT_MENU_BUTTONS) return ClientSettings.get(Toggle.MENU_BUTTONS);
         if (toggle == Toggle.SCREENSHOT_UPLOAD) return !ScreenshotUploads.craftShotModInstalled();
         return true;
-    }
-
-    private void drawRow(Gfx g, Toggle toggle, int x, int y, int w, int h, int textW, boolean hovered) {
-        boolean available = isAvailable(toggle);
-        float t = hover.update("row:" + toggle.key, hovered && available);
-
-        UiRender.card(g, x, y, w, h, 5, Theme.mix(Theme.SURFACE, Theme.SURFACE_HOVER, t), Theme.mix(Theme.BORDER, Theme.BORDER_STRONG, t));
-
-        int titleColor = available ? Theme.TEXT : Theme.TEXT_MUTED;
-        int descColor = available ? Theme.TEXT_SECONDARY : Theme.withAlpha(Theme.TEXT_MUTED, 0xA0);
-        UiRender.text(g, this.font, tr("option." + toggle.key).withStyle(s -> s.withBold(true)), x + 10, y + 9, titleColor);
-        int ly = y + 21;
-        for (FormattedCharSequence line : description(toggle, textW)) {
-            UiRender.text(g, this.font, line, x + 10, ly, descColor);
-            ly += 10;
-        }
-
-        drawSwitch(g, toggle, x + w - 10 - SWITCH_W, y + (h - SWITCH_H) / 2, available, t);
-        drawFlash(g, toggle, x, y, w, h);
-
-        if (available) {
-            hits.add(x, y, w, h, () -> {
-                UiButton.playClick();
-                ClientSettings.set(toggle, !ClientSettings.get(toggle));
-            });
-        } else {
-            if (hovered) showTooltip(trs("option." + toggle.key + ".unavailable"));
-        }
-    }
-
-    /** Switch: the track fills with the accent color while the knob slides right; {@code hover} darkens it. */
-    private void drawSwitch(Gfx g, Toggle toggle, int sx, int sy, boolean available, float hover) {
-        float s = switches.update(toggle, ClientSettings.get(toggle));
-        int track = Theme.mix(Theme.BORDER_STRONG, available ? Theme.ACCENT : Theme.ACCENT_DIM, s);
-        if (available && hover > 0.01F) track = Theme.shade(track, 0.12F * hover);
-        UiRender.roundRect(g, sx, sy, SWITCH_W, SWITCH_H, SWITCH_H / 2, track);
-        int knob = SWITCH_H - 4;
-        int kx = sx + 2 + Math.round(s * (SWITCH_W - 4 - knob));
-        UiRender.roundRect(g, kx, sy + 2, knob, knob, knob / 2, available ? Theme.TEXT_ON_ACCENT : Theme.TEXT_MUTED);
     }
 
     // =====================================================================================

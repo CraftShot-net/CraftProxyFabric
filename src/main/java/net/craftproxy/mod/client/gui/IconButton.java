@@ -4,13 +4,13 @@ import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.ui.Anim;
 import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.ui.Theme;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.UiRender;
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 //?} else {
 //import net.minecraft.client.gui.GuiGraphics;
 //?}
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -33,7 +33,7 @@ public class IconButton extends Button {
         this(x, y, size, icon, null, tooltipMessage, onPress);
     }
 
-    /** Button showing one of the pixel-art {@link Icon} glyphs instead of a texture. */
+    /** Button showing one of the {@link Icon} glyphs instead of a texture. */
     public IconButton(int x, int y, int size, Icon glyph, Component tooltipMessage, OnPress onPress) {
         this(x, y, size, null, glyph, tooltipMessage, onPress);
     }
@@ -80,9 +80,9 @@ public class IconButton extends Button {
         int w = getWidth();
         int h = getHeight();
 
-        int bg = this.active ? Theme.mix(0xD0111318, 0xF01E2330, t) : 0x90111318;
-        int border = this.active ? Theme.mix(Theme.withAlpha(Theme.BORDER_STRONG, 0xC0), Theme.ACCENT, t) : 0x50343A47;
-        UiRender.card(graphics, x, y, w, h, 4, bg, border);
+        int bg = this.active ? Theme.mix(0xD00A0A0A, 0xF0262626, t) : 0x900A0A0A;
+        int border = this.active ? Theme.mix(Theme.withAlpha(Theme.BORDER_STRONG, 0xC0), Theme.ACCENT, t) : 0x503A3A3A;
+        UiRender.card(graphics, x, y, w, h, 5, bg, border);
 
         int iconX = x + (w - iconSize) / 2;
         int iconY = y + (h - iconSize) / 2 - Math.round(t);
@@ -93,10 +93,10 @@ public class IconButton extends Button {
             graphics.blit(icon, iconX, iconY, 0.0F, 0.0F, iconSize, iconSize, iconSize, iconSize, iconSize, iconSize);
         }
         if (!this.active) {
-            UiRender.fill(graphics, iconX, iconY, iconX + iconSize, iconY + iconSize, 0x99111318);
+            UiRender.fill(graphics, iconX, iconY, iconX + iconSize, iconY + iconSize, 0x990A0A0A);
         }
         if (this.active) {
-            UiRender.countBadge(graphics, Minecraft.getInstance().font, badge.getAsInt(), x + w + 3, y - 3);
+            UiRender.countBadge(graphics, UiFont.get(), badge.getAsInt(), x + w + 3, y - 3);
         }
     }
 }

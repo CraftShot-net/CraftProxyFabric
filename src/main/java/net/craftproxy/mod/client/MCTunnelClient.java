@@ -34,6 +34,7 @@ import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.update.AutoUpdater;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.craftproxy.mod.client.utils.SkinManager;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -438,8 +439,6 @@ public class MCTunnelClient {
         return false;
     }
 
-    private static final Identifier FRIENDS_ICON = CraftProxy.id("textures/gui/icon_friends.png");
-    private static final Identifier WARDROBE_ICON = CraftProxy.id("textures/gui/icon_wardrobe.png");
     private static final Identifier DISCORD_ICON = CraftProxy.id("textures/gui/icon_discord.png");
     private static final String DISCORD_URL = Endpoints.discord();
 
@@ -473,13 +472,13 @@ public class MCTunnelClient {
     }
 
     private static MenuEntry socialEntry() {
-        return new MenuEntry(tr("open_friends_button"), FRIENDS_ICON, null, button -> {
+        return new MenuEntry(tr("open_friends_button"), null, Icon.GROUP, button -> {
             if (apiToken != null) ClientCompat.setScreen(SocialScreen.getInstance());
         }, true, MCTunnelClient::pendingSocialCount);
     }
 
     private static MenuEntry wardrobeEntry() {
-        return new MenuEntry(tr("open_wardrobe_button"), WARDROBE_ICON, null, button -> {
+        return new MenuEntry(tr("open_wardrobe_button"), null, Icon.HANGER, button -> {
             if (apiToken != null) ClientCompat.setScreen(WardrobeScreen.getInstance());
         }, true, () -> 0);
     }
@@ -560,7 +559,7 @@ public class MCTunnelClient {
     }
 
     private static int labeledWidth(List<MenuEntry> entries) {
-        return LabeledButton.widthFor(Minecraft.getInstance().font, entries.stream().map(MenuEntry::label).toArray(Component[]::new));
+        return LabeledButton.widthFor(UiFont.get(), entries.stream().map(MenuEntry::label).toArray(Component[]::new));
     }
 
     /** Stacks the entries vertically; {@code labeledWidth} 0 means square icon buttons. */

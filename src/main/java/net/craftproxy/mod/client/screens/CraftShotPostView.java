@@ -8,6 +8,7 @@ import net.craftproxy.mod.client.craftshot.CraftShotApi.Post;
 import net.craftproxy.mod.client.craftshot.CraftShotApi.User;
 import net.craftproxy.mod.client.ui.ContextMenu;
 import net.craftproxy.mod.client.ui.Icon;
+import net.craftproxy.mod.client.ui.UiFont;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiButton;
 import net.craftproxy.mod.client.ui.UiDialog;
@@ -173,7 +174,7 @@ class CraftShotPostView extends CraftShotView {
         UiRender.divider(g, x, x + w, cy + 3, Theme.DIVIDER);
         cy += 8;
         String header = CraftShotScreen.trs("comments.title", post.comments);
-        UiRender.text(g, s.font(), Component.literal(header).withStyle(st -> st.withBold(true)), x, cy, Theme.TEXT_SECONDARY);
+        UiRender.text(g, s.font(), Component.literal(header).withStyle(st -> UiFont.bold(st)), x, cy, Theme.TEXT_SECONDARY);
         cy += 14;
         if (comments == null) {
             if (commentsFailed) s.drawEmpty(g, CraftShotScreen.trs("error.load"), x, cy + 8, w);
@@ -201,7 +202,7 @@ class CraftShotPostView extends CraftShotView {
         UiRender.head(g, skin, cx, y + 2, 18, Theme.WINDOW);
         s.hits.add(cx, y + 2, 18, 18, () -> s.openProfile(name));
         int tx = cx + 24;
-        Component nameText = Component.literal(name).withStyle(st -> st.withBold(true));
+        Component nameText = Component.literal(name).withStyle(st -> UiFont.bold(st));
         boolean nameHovered = UiRender.inside(mx, my, tx, y + 1, s.font().width(nameText), 10);
         UiRender.text(g, s.font(), nameText, tx, y + 2, nameHovered ? Theme.ACCENT_HOVER : Theme.TEXT);
         s.hits.add(tx, y + 1, s.font().width(nameText), 10, () -> s.openProfile(name));
