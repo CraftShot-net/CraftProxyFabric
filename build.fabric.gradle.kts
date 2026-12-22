@@ -31,7 +31,7 @@ loom {
 		propsList("mod", "dev_jvm_args_mixin_debug")
 	runs.named("client") {
 		client()
-		generateRunConfig.set(true)
+		generateRunConfig.set(false) // the run configurations are in .idea/runConfigurations
 		// -Pdev.runDir / -Pdev.account allow a second client side by side (e.g. run2 + alt).
 		runDirectory.set(layout.projectDirectory.dir(providers.gradleProperty("dev.runDir").getOrElse("run")))
 		jvmArguments.addAll(devJvmArgs)
@@ -63,7 +63,7 @@ loom {
 	}
 	runs.named("server") {
 		server()
-		generateRunConfig.set(true)
+		generateRunConfig.set(false) // the run configurations are in .idea/runConfigurations
 		runDirectory.set(layout.projectDirectory.dir("run"))
 		jvmArguments.addAll(devJvmArgs)
 		displayName.set("Fabric Server")
