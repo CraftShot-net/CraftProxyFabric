@@ -172,7 +172,7 @@ public final class ChatImages {
                 sourceW = decoded.sourceWidth();
                 sourceH = decoded.sourceHeight();
                 // NativeImage only reads PNG on newer versions; the round trip keeps one code path.
-                image = NativeImage.read(ImageCodec.toPng(decoded.image()));
+                image = Textures.readPng(ImageCodec.toPng(decoded.image()));
             } catch (Throwable e) {
                 // Expected for e.g. WebP previews, which ImageIO cannot decode.
             }

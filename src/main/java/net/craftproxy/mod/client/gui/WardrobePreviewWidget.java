@@ -82,6 +82,9 @@ public class WardrobePreviewWidget extends AbstractWidget {
         *///?} else {
         /*this.wideModel = new PlayerModel<>(modelSet.bakeLayer(ModelLayers.PLAYER), false);
         this.slimModel = new PlayerModel<>(modelSet.bakeLayer(ModelLayers.PLAYER_SLIM), true);
+        // Models are babies until a renderer says otherwise.
+        this.wideModel.young = false;
+        this.slimModel.young = false;
         *///?}
         this.capeModel = createPreviewCapeModel();
         this.skinSupplier = skinSupplier;
@@ -236,12 +239,13 @@ public class WardrobePreviewWidget extends AbstractWidget {
         PoseStack pose = graphics.pose();
         pose.pushPose();
         pose.translate(this.getX() + this.getWidth() / 2.0F, this.getY() + this.getHeight() / 2.0F, 150.0F);
-        pose.scale(scale, scale, -scale);
-        pose.mulPose(Axis.XP.rotationDegrees(this.rotationX));
+        flipDepth(pose, scale);
+        // The flipped z axis above turns both angles around.
+        pose.mulPose(Axis.XP.rotationDegrees(-this.rotationX));
         pose.mulPose(Axis.YP.rotationDegrees(-this.rotationY));
         // The player model spans y = -0.5 (top of head) to 1.5 (feet); center it.
         pose.translate(0.0F, -0.5F, 0.0F);
-        Lighting.setupForEntityInInventory();
+        setupLight(this.rotationX);
         return pose;
     }
 
@@ -256,9 +260,27 @@ public class WardrobePreviewWidget extends AbstractWidget {
     /*private static void renderLegacyModel(PlayerModel<?> model, PoseStack pose, VertexConsumer consumer) {
         model.renderToBuffer(pose, consumer, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
     }
+
+    private static void flipDepth(PoseStack pose, float scale) {
+        pose.scale(scale, scale, -scale);
+    }
+
+    // The light turns with the tilt, like in vanilla's skin preview, so the front stays bright.
+    private static void setupLight(float rotationX) {
+        Lighting.setupForEntityInInventory(Axis.XP.rotationDegrees(rotationX));
+    }
     *///?} else if <1.21 {
     /*private static void renderLegacyModel(PlayerModel<?> model, PoseStack pose, VertexConsumer consumer) {
         model.renderToBuffer(pose, consumer, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 1.0F, 1.0F, 1.0F, 1.0F);
+    }
+
+    // Through the matrix, like vanilla's inventory: PoseStack.scale would flip the normals too and leave the front dark.
+    private static void flipDepth(PoseStack pose, float scale) {
+        pose.mulPoseMatrix(new org.joml.Matrix4f().scaling(scale, scale, -scale));
+    }
+
+    private static void setupLight(float rotationX) {
+        Lighting.setupForEntityInInventory();
     }
     *///?}
 

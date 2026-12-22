@@ -10,6 +10,9 @@ import net.minecraft.client.renderer.texture.TextureResources;
 //?}
 import net.minecraft.resources.Identifier;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+
 /**
  * Runtime textures from downloaded or generated images. Render thread only.
  */
@@ -33,6 +36,14 @@ public final class Textures {
         /*DynamicTexture texture = new DynamicTexture(image);
         Minecraft.getInstance().getTextureManager().register(id, texture);
         *///?}
+    }
+
+    /**
+     * Decodes a PNG of any size. {@code NativeImage.read(byte[])} copies the file to LWJGL's small thread
+     * stack on older versions and fails with "Out of stack space" from about 64 KB.
+     */
+    public static NativeImage readPng(byte[] png) throws IOException {
+        return NativeImage.read(new ByteArrayInputStream(png));
     }
 
     /**

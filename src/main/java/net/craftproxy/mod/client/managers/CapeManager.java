@@ -158,7 +158,7 @@ public class CapeManager {
                 return;
             }
 
-            NativeImage image = NativeImage.read(response.body());
+            NativeImage image = Textures.readPng(response.body());
             Minecraft.getInstance().execute(() -> {
                 Identifier id = CraftProxy.id("cosmetic/" + cosmeticId);
                 Textures.register(id, image, "craftproxy_cape_" + cosmeticId);
