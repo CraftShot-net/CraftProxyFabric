@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
@@ -33,8 +34,8 @@ import java.util.function.UnaryOperator;
  * The interface is synchronous for rendering, so everything is cached in memory:
  * <ul>
  *     <li>the conversation list (unread counts, last message preview, last activity) is polled
- *     right after login and then every {@value #LIST_POLL_SECONDS}s, so badges and sorting work
- *     without opening any chat;</li>
+ *     right after login and then every {@value #LIST_POLL_SECONDS}s (every {@value #LIVE_POLL_SECONDS}s
+ *     while pushes arrive), so badges and sorting work without opening any chat;</li>
  *     <li>the full history is only loaded for conversations that are actually opened;</li>
  *     <li>Reverb pushes new messages instantly, polling stays as a fallback.</li>
  * </ul>
@@ -54,6 +55,8 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private static final int MAX_GROUP_NAME = 100;
     private static final long ACTIVE_POLL_SECONDS = 3;
     private static final long LIST_POLL_SECONDS = 15;
+    /** While every change is pushed: only a safety net. */
+    private static final long LIVE_POLL_SECONDS = 900;
     /** {@code before_id} larger than any message id: the backend then returns the newest page. */
     private static final int NEWEST_PAGE = Integer.MAX_VALUE;
     private static final Comparator<ChatMessage> BY_ID = Comparator.comparingLong(m -> parseId(m.id()));
@@ -74,6 +77,13 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private volatile int activeFriendId = -1;
     private volatile boolean synced;
     private volatile boolean closed;
+    // Poller thread only
+    private long listPolledAt;
+    /** The last list came through and said that its changes are pushed. */
+    private boolean listLive;
+    private long activePolledAt;
+    private int activePolledFriendId = -1;
+    private final AtomicBoolean refreshQueued = new AtomicBoolean();
 
     public CraftShotChatService(String baseUrl, String token, int myUserId) {
         this(baseUrl, token, myUserId, null);
@@ -90,11 +100,11 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
             return thread;
         });
         // List first and immediately: it feeds the unread badge on the title screen.
-        this.poller.scheduleWithFixedDelay(this::pollConversations, 0, LIST_POLL_SECONDS, TimeUnit.SECONDS);
-        this.poller.scheduleWithFixedDelay(this::pollActive, 1, ACTIVE_POLL_SECONDS, TimeUnit.SECONDS);
+        this.poller.scheduleWithFixedDelay(this::pollConversationsIfDue, 0, LIST_POLL_SECONDS, TimeUnit.SECONDS);
+        this.poller.scheduleWithFixedDelay(this::pollActiveIfDue, 1, ACTIVE_POLL_SECONDS, TimeUnit.SECONDS);
 
         this.reverb = reverbConfig != null && reverbConfig.isComplete()
-                ? new ReverbClient(reverbConfig, baseUrl, token, myUserId, this::onReverbEvent)
+                ? new ReverbClient(reverbConfig, baseUrl, token, myUserId, this::onReverbEvent, this::onReverbSubscribed)
                 : null;
     }
 
@@ -234,13 +244,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     /** {@code presence.updated}: a mutual or DM partner went online or offline or changed servers. */
     private void onPresenceEvent(JsonObject payload) {
         if (!payload.has("user_id") || !payload.has("is_online")) return;
-        JsonElement server = payload.get("current_server");
-        JsonElement inGame = payload.get("in_game");
-        FriendManager.FriendPresenceDto presence = new FriendManager.FriendPresenceDto(
-                payload.get("user_id").getAsInt(),
-                payload.get("is_online").getAsBoolean(),
-                server == null || server.isJsonNull() ? null : server.getAsString(),
-                inGame == null || inGame.isJsonNull() ? null : inGame.getAsBoolean());
+        FriendManager.FriendPresenceDto presence = GSON.fromJson(payload, FriendManager.FriendPresenceDto.class);
         for (Consumer<FriendManager.FriendPresenceDto> listener : presenceListeners) {
             try {
                 listener.accept(presence);
@@ -705,7 +709,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     /** Reloads the conversation list on the poller thread and waits for it (members, new groups). */
     private void refreshListNow() {
         try {
-            poller.submit(this::pollConversations).get(10, TimeUnit.SECONDS);
+            poller.submit(() -> pollConversations(false)).get(10, TimeUnit.SECONDS);
         } catch (Exception ignored) {
             // The regular poll picks it up.
         }
@@ -751,6 +755,30 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
 
     // --- push ---
 
+    /** The chat list changed; a short wait turns several changes into one request. */
+    private void refreshSoon() {
+        if (!refreshQueued.compareAndSet(false, true)) return;
+        poller.schedule(() -> {
+            refreshQueued.set(false);
+            pollConversations(false);
+            pollActive(); // The player may have written on the website
+        }, 250, TimeUnit.MILLISECONDS);
+    }
+
+    /** Pushes arrive (again): load once what happened while they did not (Reverb thread). */
+    private void onReverbSubscribed() {
+        try {
+            poller.execute(() -> {
+                pollConversations(true);
+                activePolledAt = 0;
+                pollActiveIfDue();
+            });
+        } catch (RejectedExecutionException ignored) {
+            // Service closed.
+        }
+        if (FriendManager.isInitialized()) FriendManager.getInstance().onPushConnected();
+    }
+
     /** Called on the Reverb thread; the event is applied on the poller thread. */
     private void onReverbEvent(String event, JsonObject payload) {
         if (payload == null) {
@@ -779,6 +807,13 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 }
                 case "call.ring", "call.signal" -> onCallEvent(event, payload);
                 case "presence.updated" -> onPresenceEvent(payload);
+                case "conversations.updated" -> refreshSoon();
+                case "friends.updated" -> {
+                    if (FriendManager.isInitialized()) FriendManager.getInstance().onFriendsChanged();
+                }
+                case "world-invites.updated" -> {
+                    if (FriendManager.isInitialized()) FriendManager.getInstance().onWorldInvitesChanged();
+                }
                 default -> {
                 }
             }
@@ -848,7 +883,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
             // First message of a conversation we did not know yet: refresh the list once.
             // The refreshed unread count already includes this message.
             if (firstAttempt) {
-                pollConversations();
+                pollConversations(false);
                 applyPushed(message, false);
             }
             return;
@@ -872,10 +907,11 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 sendReadReceipt(conversation);
                 ChatNotifications.showWhileAway(toChatMessage(message, friendId));
             } else {
-                if (countUnread) {
+                // The list may have counted this message before its push got here
+                if (countUnread && message.id() > conversation.countedUpTo) {
                     conversation.unread.incrementAndGet();
                 }
-                fireIncoming(toChatMessage(message, friendId));
+                if (message.id() > conversation.toastedUpTo) fireIncoming(toChatMessage(message, friendId));
             }
         }
         notifyListeners(friendId);
@@ -1157,18 +1193,49 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         }
     }
 
-    /** Refreshes unread counts, previews and last activity of all private conversations. */
-    private void pollConversations() {
+    /** Pushes arrive, the backend sends every change that way, and the list is loaded. */
+    private boolean isLive() {
+        return listLive && isPushConnected();
+    }
+
+    private void pollConversationsIfDue() {
+        long now = System.currentTimeMillis();
+        if (isLive() && now - listPolledAt < LIVE_POLL_SECONDS * 1000) {
+            return;
+        }
+        pollConversations(false);
+    }
+
+    private void pollActiveIfDue() {
+        long now = System.currentTimeMillis();
+        int friendId = isScreenOpen() ? activeFriendId : -1;
+        // A chat that was just opened is always checked once
+        if (isLive() && friendId == activePolledFriendId && now - activePolledAt < LIVE_POLL_SECONDS * 1000) {
+            return;
+        }
+        activePolledFriendId = friendId;
+        activePolledAt = now;
+        pollActive();
+    }
+
+    /**
+     * Refreshes unread counts, previews and last activity of all private conversations.
+     *
+     * @param missedPushes pushes were down until now, so new messages still need their toast
+     */
+    private void pollConversations(boolean missedPushes) {
         if (closed) {
             return;
         }
         try {
+            listPolledAt = System.currentTimeMillis();
+            listLive = false; // Until it worked
             ConversationsResponse response = api.get("/api/v2/messages").as(ConversationsResponse.class);
             if (response == null || response.conversations() == null) {
                 return;
             }
 
-            boolean pushActive = reverb != null && reverb.isConnected();
+            boolean pushActive = isPushConnected();
             Set<Integer> seenGroups = new HashSet<>();
             for (ConversationDto dto : response.conversations()) {
                 int friendId;
@@ -1221,9 +1288,11 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 }
 
                 int previous = conversation.unread.getAndSet(dto.unread_count());
+                if (latest != null && latest.id() != null) conversation.countedUpTo = latest.id();
                 // Without a live socket this poll is the only signal for new messages.
-                if (synced && !pushActive && dto.unread_count() > previous
+                if (synced && (!pushActive || missedPushes) && dto.unread_count() > previous
                         && conversation.preview != null && !conversation.preview.outgoing()) {
+                    if (latest != null && latest.id() != null) conversation.toastedUpTo = latest.id();
                     fireIncoming(conversation.preview);
                 }
             }
@@ -1234,6 +1303,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
                 }
             }
             synced = true;
+            listLive = Boolean.TRUE.equals(response.live());
         } catch (Exception ignored) {
             // Network hiccup; the next poll retries.
         }
@@ -1429,7 +1499,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
     private record SearchConversationDto(String type, String name, OtherUserDto other_user) {
     }
 
-    private record ConversationsResponse(int my_id, List<ConversationDto> conversations) {
+    private record ConversationsResponse(int my_id, List<ConversationDto> conversations, Boolean live) {
     }
 
     /** {@code world} is missing on older backends. */
@@ -1474,6 +1544,10 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
         final AtomicInteger unread = new AtomicInteger();
         volatile long lastActivity;
         volatile long lastMessageId;
+        /** Newest message the unread count from the conversation list includes. */
+        volatile long countedUpTo;
+        /** Newest message the list already showed a toast for, so its push shows no second one. */
+        volatile long toastedUpTo;
         volatile boolean loaded;
         volatile boolean loading;
         /** Unknown until the first page arrived; then the backend's {@code has_more}. */

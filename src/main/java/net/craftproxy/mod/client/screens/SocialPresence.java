@@ -1,7 +1,9 @@
 package net.craftproxy.mod.client.screens;
 
 import net.craftproxy.mod.client.managers.FriendManager;
+import net.craftproxy.mod.client.managers.FriendManager.FriendPresenceDto;
 import net.craftproxy.mod.client.managers.FriendManager.UserDto;
+import net.craftproxy.mod.client.social.FriendPresence;
 import net.craftproxy.mod.client.social.WorldInvites;
 import net.craftproxy.mod.client.ui.Theme;
 import net.craftproxy.mod.client.ui.UiDialog;
@@ -14,68 +16,49 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.FormatStyle;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import static net.craftproxy.mod.client.screens.SocialScreen.*;
 
 /** Online status of the friends: who is online or away, on which server, and since when not. */
 final class SocialPresence extends SocialPart {
-    static final long STATUS_REFRESH_INTERVAL_MS = 5000L;
-
-    final Map<String, Boolean> onlineStatusByName = new ConcurrentHashMap<>();
-    final Map<String, String> lastSeenByName = new ConcurrentHashMap<>();
+    final Map<String, Boolean> onlineStatusByName = new HashMap<>();
+    final Map<String, String> lastSeenByName = new HashMap<>();
     /** Since when an online friend gave no input (CraftProxy only); absent while active. */
-    final Map<String, Instant> afkSinceByName = new ConcurrentHashMap<>();
+    final Map<String, Instant> afkSinceByName = new HashMap<>();
     /** Server an online friend plays on, as far as they share it. */
-    final Map<String, String> serverByName = new ConcurrentHashMap<>();
-    final Map<String, Long> statusFetchAtMillis = new ConcurrentHashMap<>();
-    final Set<String> inFlightStatusFetches = ConcurrentHashMap.newKeySet();
+    final Map<String, String> serverByName = new HashMap<>();
+    private int seenVersion = -1;
 
     SocialPresence(SocialScreen screen) {
         super(screen);
     }
 
-    void refreshStatusesForCurrentFriends() {
-        Set<String> validNames = new HashSet<>();
-        for (UserDto friend : screen.friends) {
-            validNames.add(friend.name());
-            refreshOnlineStatus(friend.name(), true);
-        }
-        onlineStatusByName.keySet().removeIf(name -> !validNames.contains(name));
-        lastSeenByName.keySet().removeIf(name -> !validNames.contains(name));
-        afkSinceByName.keySet().removeIf(name -> !validNames.contains(name));
-        serverByName.keySet().removeIf(name -> !validNames.contains(name));
-        statusFetchAtMillis.keySet().removeIf(name -> !validNames.contains(name));
-        inFlightStatusFetches.removeIf(name -> !validNames.contains(name));
+    /** Every frame: takes over live changes ({@link FriendPresence} knows the newest status of every friend). */
+    void update() {
+        if (seenVersion != FriendPresence.version()) refreshStatusesForCurrentFriends();
     }
 
-    void refreshOnlineStatus(String username, boolean force) {
-        FriendManager manager = friendManager();
-        if (manager == null) return;
-        long now = System.currentTimeMillis();
-        Long lastFetchedAt = statusFetchAtMillis.get(username);
-        if (!force && lastFetchedAt != null && now - lastFetchedAt < STATUS_REFRESH_INTERVAL_MS) return;
-        if (!inFlightStatusFetches.add(username)) return;
-
-        statusFetchAtMillis.put(username, now);
-        manager.getIngameOnlineStatus(username)
-                .thenAccept(status -> minecraft.execute(() -> {
-                    onlineStatusByName.put(username, status.is_ingame_online());
-                    String lastSeen = status.last_seen();
-                    if (lastSeen != null) lastSeenByName.put(username, lastSeen);
-                    Instant afkSince = Boolean.TRUE.equals(status.afk()) && status.idle_since() != null
-                            ? parseLastSeen(status.idle_since()) : null;
-                    if (afkSince != null) afkSinceByName.put(username, afkSince);
-                    else afkSinceByName.remove(username);
-                    String server = status.current_server();
-                    if (server != null && !server.isBlank()) serverByName.put(username, server);
-                    else serverByName.remove(username);
-                }))
-                .exceptionally(ex -> null)
-                .whenComplete((result, error) -> inFlightStatusFetches.remove(username));
+    void refreshStatusesForCurrentFriends() {
+        seenVersion = FriendPresence.version();
+        onlineStatusByName.clear();
+        lastSeenByName.clear();
+        afkSinceByName.clear();
+        serverByName.clear();
+        for (UserDto friend : screen.friends) {
+            FriendPresenceDto status = FriendPresence.current(friend.id());
+            if (status == null) continue;
+            String name = friend.name();
+            boolean online = status.playing();
+            onlineStatusByName.put(name, online);
+            if (status.last_active_at() != null) lastSeenByName.put(name, status.last_active_at());
+            if (!online) continue;
+            Instant afkSince = status.idle_since() != null ? parseLastSeen(status.idle_since()) : null;
+            if (afkSince != null) afkSinceByName.put(name, afkSince);
+            String server = FriendPresence.displayServer(status.current_server());
+            if (server != null) serverByName.put(name, server);
+        }
     }
 
     boolean isOnline(String name) {

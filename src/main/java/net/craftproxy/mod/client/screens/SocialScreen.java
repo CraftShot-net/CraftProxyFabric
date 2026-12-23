@@ -280,6 +280,7 @@ public class SocialScreen extends UiScreen {
         target.addAll(fresh);
     }
 
+    /** The lists as they are; changes come in through the listeners. */
     void refreshData() {
         FriendManager manager = friendManager();
         if (manager == null) return;
@@ -288,13 +289,6 @@ public class SocialScreen extends UiScreen {
         replace(requests, manager.getCachedPendingRequests());
         replace(worldInvites, manager.getCachedWorldInvites());
         presence.refreshStatusesForCurrentFriends();
-
-        manager.getFriends().thenAccept(fresh -> this.minecraft.execute(() -> {
-            replace(friends, fresh);
-            presence.refreshStatusesForCurrentFriends();
-        })).exceptionally(ex -> null);
-        manager.getPendingRequests().thenAccept(fresh -> this.minecraft.execute(() -> replace(requests, fresh))).exceptionally(ex -> null);
-        manager.getWorldInvites().thenAccept(fresh -> this.minecraft.execute(() -> replace(worldInvites, fresh))).exceptionally(ex -> null);
     }
 
     UserDto selectedFriend() {
@@ -499,13 +493,14 @@ public class SocialScreen extends UiScreen {
 
     @Override
     protected void drawBackdrop(Gfx g, int mx, int my) {
-        for (UserDto friend : friends) presence.refreshOnlineStatus(friend.name(), false);
+        presence.update();
         search.updateSearches();
 
         drawWindow(g, wx, wy, ww, wh);
+        int count = (int) friends.stream().filter(friend -> !friend.isDeveloper()).count();
         int online = (int) friends.stream().filter(friend -> presence.isOnline(friend.name())).count();
         drawHeader(wx, wy, ww, sidebar.sidebarButton, Icon.GROUP, tr("title"), online > 0 ? Theme.ONLINE : Theme.OFFLINE,
-                trs(friends.size() == 1 ? "header.summary.one" : "header.summary", online, friends.size()), craftShotButton, settingsButton, closeButton);
+                trs(count == 1 ? "header.summary.one" : "header.summary", online, count), craftShotButton, settingsButton, closeButton);
         UiRender.countBadge(g, this.font, CraftShotNotifications.unread(), craftShotButton.x + craftShotButton.w + 2, craftShotButton.y - 3);
         sidebar.draw();
         pane.drawChatPane(g, mx, my);

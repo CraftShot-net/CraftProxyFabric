@@ -210,6 +210,7 @@ public class MCTunnelClient {
         SkinManager.tick(mc);
         WorldGroups.tick(mc);
         InputActivity.tick(mc);
+        if (apiToken != null && FriendManager.isInitialized()) FriendManager.getInstance().reportServerChange();
         net.craftproxy.mod.client.voice.Calls.tick();
         while (callAnswerKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.answerOrHangUp();
         while (callMuteKey.consumeClick()) net.craftproxy.mod.client.voice.Calls.toggleMute();

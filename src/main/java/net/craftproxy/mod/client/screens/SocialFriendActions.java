@@ -1,8 +1,10 @@
 package net.craftproxy.mod.client.screens;
 
 import net.craftproxy.mod.client.managers.FriendManager;
+import net.craftproxy.mod.client.managers.FriendManager.FriendPresenceDto;
 import net.craftproxy.mod.client.managers.FriendManager.UserDto;
 import net.craftproxy.mod.client.managers.FriendManager.WorldInviteDto;
+import net.craftproxy.mod.client.social.FriendPresence;
 import net.craftproxy.mod.client.social.WorldInvites;
 import net.craftproxy.mod.client.ui.ContextMenu;
 import net.craftproxy.mod.client.ui.Icon;
@@ -57,8 +59,11 @@ final class SocialFriendActions extends SocialPart {
 
     /** Why a world invite to {@code friend} is not possible right now, or {@code null}. */
     String inviteBlockReason(UserDto friend) {
+        if (friend.isDeveloper()) return trs("developer");
         if (!WorldInvites.isInSingleplayerWorld()) return trs("invite.need_singleplayer");
         if (!screen.presence.isOnline(friend.name())) return trs("invite.offline");
+        FriendPresenceDto status = FriendPresence.current(friend.id());
+        if (status != null && status.withoutCraftProxy()) return trs("invite.no_craftproxy");
         if (WorldInvites.isOnCooldown(friend.name())) return trs("invite.cooldown");
         return null;
     }
@@ -74,7 +79,8 @@ final class SocialFriendActions extends SocialPart {
     }
 
     void confirmRemove(UserDto friend) {
-        screen.openDialog(new UiDialog(tr("remove.title"), tr("remove.message", friend.name()), tr("remove.confirm"), true, () -> {
+        screen.openDialog(new UiDialog(tr(friend.isDeveloper() ? "menu.remove_chat" : "remove.title"),
+                tr(friend.isDeveloper() ? "remove.message_chat" : "remove.message", friend.name()), tr("remove.confirm"), true, () -> {
             FriendManager manager = friendManager();
             if (manager == null) return;
             manager.removeFriend(friend.id()).thenAccept(success -> minecraft.execute(() -> {
@@ -139,12 +145,12 @@ final class SocialFriendActions extends SocialPart {
             String block = screen.presence.joinServerBlockReason(server);
             menu.add(trs("menu.join_server"), Icon.PLAY, block == null, block, () -> screen.presence.joinFriendServer(friend, server));
         }
-        menu.add(trs("menu.invite"), Icon.WORLD, reason == null, reason, () -> inviteFriend(friend))
-                .add(trs("menu.copy_name"), Icon.COPY, () -> screen.copyToClipboard(friend.name()));
+        if (!friend.isDeveloper()) menu.add(trs("menu.invite"), Icon.WORLD, reason == null, reason, () -> inviteFriend(friend));
+        menu.add(trs("menu.copy_name"), Icon.COPY, () -> screen.copyToClipboard(friend.name()));
         if (server != null) menu.add(trs("menu.copy_server"), Icon.COPY, () -> screen.copyToClipboard(server));
         menu.separator();
         screen.actions.addReportPlayer(menu, friend.name());
-        menu.danger(trs("menu.remove"), Icon.USER_REMOVE, () -> confirmRemove(friend));
+        menu.danger(trs(friend.isDeveloper() ? "menu.remove_chat" : "menu.remove"), Icon.USER_REMOVE, () -> confirmRemove(friend));
         screen.openContextMenu(menu, x, y);
     }
 

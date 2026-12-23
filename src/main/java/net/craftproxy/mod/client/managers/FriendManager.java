@@ -5,8 +5,10 @@ import net.craftproxy.mod.client.utils.DesktopNotifications;
 import net.minecraft.client.resources.language.I18n;
 import net.craftproxy.mod.client.MCTunnelClient;
 import net.craftproxy.mod.client.config.ClientSettings;
+import net.craftproxy.mod.client.chat.ChatServices;
 import net.craftproxy.mod.client.config.Endpoints;
 import net.craftproxy.mod.client.gui.WorldInviteToast;
+import net.craftproxy.mod.client.social.FriendPresence;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.craftproxy.mod.client.utils.SkinManager;
 import net.minecraft.client.Minecraft;
@@ -16,8 +18,10 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 public class FriendManager {
@@ -29,24 +33,45 @@ public class FriendManager {
     private final HttpUtils socialApi;
 
     // --- DTOs ---
-    public record UserDto(int id, String name, String minecraft_uuid) {}
+    /** {@code developer}: no friend, only listed for the chat with CraftProxy's developer (the welcome message). */
+    public record UserDto(int id, String name, String minecraft_uuid, Boolean developer) {
+        public UserDto(int id, String name, String minecraft_uuid) {
+            this(id, name, minecraft_uuid, null);
+        }
+
+        public boolean isDeveloper() {
+            return Boolean.TRUE.equals(developer);
+        }
+    }
     public record WorldInviteDto(String hostName, String worldName, String tunnel_ip) {}
     // --- API Responses ---
-    public record FriendsListResponse(List<UserDto> friends) {}
+    /** {@code live}: the backend pushes changes, so polling is only a safety net (missing on older backends). */
+    public record FriendsListResponse(List<UserDto> friends, Boolean live) {}
     public record PendingListResponse(List<UserDto> pending_requests) {}
-    public record WorldInvitesListResponse(List<WorldInviteDto> invites) {} // Name der Liste ggf. an API anpassen
-    /** {@code afk}, {@code idle_since} and {@code current_server} are missing on older backends. */
-    public record IngameStatusResponse(String username, boolean is_ingame_online, String last_seen,
-                                       Boolean afk, String idle_since, String current_server) {}
+    public record WorldInvitesListResponse(List<WorldInviteDto> invites, Boolean live) {}
     /**
      * Status of a friend as CraftShot shows it, from {@code /api/v2/friends/presence} or the live
      * {@code presence.updated} event. {@code is_online} includes the website; {@code in_game}: Minecraft
-     * is running (this mod or the LabyMod addon), missing on older backends.
+     * is running (this mod or the LabyMod addon). {@code responding}: it reported in lately, false after a
+     * crash. {@code idle_since}: AFK since then. {@code craftshot_only}: plays without this mod. Everything after {@code current_server} may be missing on
+     * older backends.
      */
-    public record FriendPresenceDto(int user_id, boolean is_online, String current_server, Boolean in_game) {
+    public record FriendPresenceDto(int user_id, boolean is_online, String current_server, Boolean in_game,
+                                    Boolean responding, String idle_since, String last_active_at,
+                                    Boolean craftshot_only) {
         /** Whether Minecraft runs; older backends only know online at all. */
         public boolean inGame() {
             return in_game != null ? in_game : is_online;
+        }
+
+        /** For menus: like {@link #inGame()}, but no longer for a game that stopped reporting. */
+        public boolean playing() {
+            return inGame() && !Boolean.FALSE.equals(responding);
+        }
+
+        /** Plays with the LabyMod addon only, where world invites never show up. */
+        public boolean withoutCraftProxy() {
+            return Boolean.TRUE.equals(craftshot_only);
         }
     }
     public record FriendPresencesResponse(List<FriendPresenceDto> presences) {}
@@ -64,10 +89,42 @@ public class FriendManager {
     private final CopyOnWriteArrayList<Consumer<List<UserDto>>> friendsListeners = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<Consumer<List<WorldInviteDto>>> worldInvitesListeners = new CopyOnWriteArrayList<>();
 
-    private ScheduledExecutorService pollingExecutor;
+    private volatile ScheduledExecutorService pollingExecutor;
     private static final long BACKGROUND_POLL_SECONDS = 20;
     private static final long FOREGROUND_POLL_SECONDS = 4;
+    /** While changes are pushed, polling only catches what a push missed. */
+    private static final long LIVE_FRIENDS_POLL_SECONDS = 900;
+    private static final long LIVE_INVITES_POLL_SECONDS = 900;
     private volatile boolean screenOpen = false;
+
+    /** When to load a list again. Poll thread only, except {@link #force}. */
+    private static final class PollState {
+        /** The backend pushes changes of this list. */
+        volatile boolean live;
+        boolean failed;
+        long polledAt;
+        final AtomicBoolean forced = new AtomicBoolean();
+
+        void force() {
+            forced.set(true);
+        }
+
+        boolean due(boolean pushConnected, long intervalSeconds, long liveIntervalSeconds) {
+            if (forced.getAndSet(false)) return true;
+            long seconds = pushConnected && live && !failed ? liveIntervalSeconds : intervalSeconds;
+            // Half a second of slack: the schedule itself is not exact
+            return System.currentTimeMillis() - polledAt >= seconds * 1000 - 500;
+        }
+
+        void polled(boolean success) {
+            failed = !success;
+            polledAt = System.currentTimeMillis();
+        }
+    }
+
+    private final PollState friendsPoll = new PollState();
+    private final PollState invitesPoll = new PollState();
+    private final AtomicBoolean pollQueued = new AtomicBoolean();
 
     public FriendManager(String proxyBaseUrl, String proxyToken, String socialBaseUrl, String socialToken) {
         this.proxyApi = new HttpUtils(proxyBaseUrl).authToken(proxyToken);
@@ -80,7 +137,7 @@ public class FriendManager {
             instance.stopPolling();
         }
         // Statuses belong to the account they were loaded for
-        net.craftproxy.mod.client.social.FriendPresence.reset();
+        FriendPresence.reset();
         instance = new FriendManager(proxyBaseUrl, proxyToken, socialBaseUrl, socialToken);
         instance.startPolling();
     }
@@ -121,8 +178,8 @@ public class FriendManager {
 
     public void setScreenOpen(boolean open) {
         this.screenOpen = open;
-        if (open) forceRefresh();
-        restartPollingWithCurrentInterval();
+        // Pushes kept everything current; without them this loads it now
+        if (open) pollSoon(0);
     }
 
     /** Whether the social screen is currently open (used to suppress message toasts). */
@@ -140,21 +197,55 @@ public class FriendManager {
         return "?";
     }
 
-    private void restartPollingWithCurrentInterval() {
-        if (pollingExecutor != null) pollingExecutor.shutdownNow();
-
+    private void startPolling() {
         pollingExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "FriendManager-Poll");
             t.setDaemon(true);
             return t;
         });
-
-        long interval = screenOpen ? FOREGROUND_POLL_SECONDS : BACKGROUND_POLL_SECONDS;
-        pollingExecutor.scheduleWithFixedDelay(this::pollOnce, 0, interval, TimeUnit.SECONDS);
+        // Ticks at the shortest interval; pollOnce decides what is due
+        pollingExecutor.scheduleWithFixedDelay(this::pollOnce, 0, FOREGROUND_POLL_SECONDS, TimeUnit.SECONDS);
     }
 
-    private void startPolling() {
-        restartPollingWithCurrentInterval();
+    /** One extra poll after {@code delayMs}; several at once become one. */
+    private void pollSoon(long delayMs) {
+        ScheduledExecutorService executor = pollingExecutor;
+        if (executor == null || !pollQueued.compareAndSet(false, true)) return;
+        try {
+            executor.schedule(() -> {
+                pollQueued.set(false);
+                pollOnce();
+            }, delayMs, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException e) {
+            pollQueued.set(false); // Shut down meanwhile
+        }
+    }
+
+    // --- Live changes from CraftShot (Reverb thread) ---
+
+    /** Friends or requests changed; a short wait turns several changes into one request. */
+    public void onFriendsChanged() {
+        friendsPoll.force();
+        FriendPresence.refreshSoon();
+        pollSoon(250);
+    }
+
+    public void onWorldInvitesChanged() {
+        invitesPoll.force();
+        pollSoon(250);
+    }
+
+    /** Whether CraftShot pushes every change right now, so nothing has to be polled. */
+    public boolean isLive() {
+        return friendsPoll.live && ChatServices.get().isPushConnected();
+    }
+
+    /** Pushes arrive (again): load everything once, changes may have been missed. */
+    public void onPushConnected() {
+        friendsPoll.force();
+        invitesPoll.force();
+        FriendPresence.refreshSoon();
+        pollSoon(0);
     }
 
     private void stopPolling() {
@@ -222,52 +313,81 @@ public class FriendManager {
     }
 
     public void forceRefresh() {
-        if (pollingExecutor != null && !pollingExecutor.isShutdown()) {
-            pollingExecutor.execute(this::pollOnce);
-        }
+        friendsPoll.force();
+        invitesPoll.force();
+        pollSoon(0);
     }
 
     private void pollOnce() {
-        // Friends
+        boolean pushConnected = ChatServices.get().isPushConnected();
+        long interval = screenOpen ? FOREGROUND_POLL_SECONDS : BACKGROUND_POLL_SECONDS;
         try {
-            HttpUtils.Response friendsRes = socialApi.get("/api/v2/friends");
-            if (friendsRes.isSuccessful()) {
-                List<UserDto> fresh = friendsRes.as(FriendsListResponse.class).friends();
-                cachedFriends.clear();
-                cachedFriends.addAll(fresh);
-                notifyListeners(friendsListeners, cachedFriends);
-                net.craftproxy.mod.client.social.FriendPresence.onFriendsPolled(this);
+            if (friendsPoll.due(pushConnected, interval, LIVE_FRIENDS_POLL_SECONDS)) {
+                boolean friendsLoaded = pollFriends();
+                friendsPoll.polled(pollPendingRequests() && friendsLoaded);
             }
-        } catch (Exception ignored) {}
-
-        // Pending Requests
-        try {
-            HttpUtils.Response pendingRes = socialApi.get("/api/v2/friends/pending");
-            if (pendingRes.isSuccessful()) {
-                List<UserDto> fresh = pendingRes.as(PendingListResponse.class).pending_requests();
-                cachedPending.clear();
-                cachedPending.addAll(fresh);
-                notifyListeners(pendingListeners, cachedPending);
+            // Toasts compare with the first snapshot, so the friends have to be there already
+            if (!cachedFriends.isEmpty()) FriendPresence.poll(this);
+            if (invitesPoll.due(pushConnected, interval, LIVE_INVITES_POLL_SECONDS)) {
+                invitesPoll.polled(pollWorldInvites());
             }
-        } catch (Exception e) {
-            logPollError(e);
-        }
-
-        try {
-            HttpUtils.Response invitesRes = proxyApi.get("/api/world-invites");
-            if (invitesRes.isSuccessful()) {
-                List<WorldInviteDto> fresh = visibleWorldInvites(invitesRes.as(WorldInvitesListResponse.class).invites());
-                cachedWorldInvites.clear();
-                cachedWorldInvites.addAll(fresh);
-                notifyListeners(worldInvitesListeners, cachedWorldInvites);
-                notifyNewWorldInvites(fresh);
-            }
-        } catch (Exception e) {
-            logPollError(e);
+        } catch (RuntimeException e) {
+            logPollError(e); // An exception would end the schedule
         }
     }
 
-    // Polls are cancelled (interrupted) whenever the interval changes; that is not an error.
+    private boolean pollFriends() {
+        try {
+            HttpUtils.Response friendsRes = socialApi.get("/api/v2/friends");
+            if (friendsRes.isSuccessful()) {
+                FriendsListResponse body = friendsRes.as(FriendsListResponse.class);
+                friendsPoll.live = Boolean.TRUE.equals(body.live());
+                replaceAll(cachedFriends, body.friends());
+                notifyListeners(friendsListeners, cachedFriends);
+                return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private static <T> void replaceAll(CopyOnWriteArrayList<T> target, List<T> fresh) {
+        target.clear();
+        target.addAll(fresh);
+    }
+
+    private boolean pollPendingRequests() {
+        try {
+            HttpUtils.Response pendingRes = socialApi.get("/api/v2/friends/pending");
+            if (pendingRes.isSuccessful()) {
+                replaceAll(cachedPending, pendingRes.as(PendingListResponse.class).pending_requests());
+                notifyListeners(pendingListeners, cachedPending);
+                return true;
+            }
+        } catch (Exception e) {
+            logPollError(e);
+        }
+        return false;
+    }
+
+    private boolean pollWorldInvites() {
+        try {
+            HttpUtils.Response invitesRes = proxyApi.get("/api/world-invites");
+            if (invitesRes.isSuccessful()) {
+                WorldInvitesListResponse body = invitesRes.as(WorldInvitesListResponse.class);
+                invitesPoll.live = Boolean.TRUE.equals(body.live());
+                List<WorldInviteDto> fresh = visibleWorldInvites(body.invites());
+                replaceAll(cachedWorldInvites, fresh);
+                notifyListeners(worldInvitesListeners, cachedWorldInvites);
+                notifyNewWorldInvites(fresh);
+                return true;
+            }
+        } catch (Exception e) {
+            logPollError(e);
+        }
+        return false;
+    }
+
+    // Polls are cancelled (interrupted) on logout and account switches; that is not an error.
     private static void logPollError(Exception e) {
         Throwable cause = e;
         while (cause != null) {
@@ -346,48 +466,6 @@ public class FriendManager {
     }
 
     // --- API Calls (CompletableFutures) ---
-    public CompletableFuture<List<UserDto>> getFriends() {
-        return CompletableFuture.supplyAsync(() -> {
-            HttpUtils.Response res = socialApi.get("/api/v2/friends");
-            if (res.isSuccessful()) {
-                List<UserDto> fresh = res.as(FriendsListResponse.class).friends();
-                cachedFriends.clear();
-                cachedFriends.addAll(fresh);
-                notifyListeners(friendsListeners, cachedFriends);
-                return fresh;
-            }
-            throw new RuntimeException("Error getting friends.");
-        });
-    }
-
-    public CompletableFuture<List<UserDto>> getPendingRequests() {
-        return CompletableFuture.supplyAsync(() -> {
-            HttpUtils.Response res = socialApi.get("/api/v2/friends/pending");
-            if (res.isSuccessful()) {
-                List<UserDto> fresh = res.as(PendingListResponse.class).pending_requests();
-                cachedPending.clear();
-                cachedPending.addAll(fresh);
-                notifyListeners(pendingListeners, cachedPending);
-                return fresh;
-            }
-            throw new RuntimeException("Error getting pending requests.");
-        });
-    }
-
-    public CompletableFuture<List<WorldInviteDto>> getWorldInvites() {
-        return CompletableFuture.supplyAsync(() -> {
-            HttpUtils.Response res = proxyApi.get("/api/world-invites"); // <--- Endpunkt ggf. anpassen
-            if (res.isSuccessful()) {
-                List<WorldInviteDto> fresh = visibleWorldInvites(res.as(WorldInvitesListResponse.class).invites());
-                cachedWorldInvites.clear();
-                cachedWorldInvites.addAll(fresh);
-                notifyListeners(worldInvitesListeners, cachedWorldInvites);
-                return fresh;
-            }
-            throw new RuntimeException("Error getting world invites.");
-        });
-    }
-
     public CompletableFuture<Boolean> sendRequestByName(String username) {
         return CompletableFuture.supplyAsync(() -> {
             HttpUtils.Response res = socialApi.post("/api/v2/friends/request/" + username, new Object());
@@ -442,15 +520,6 @@ public class FriendManager {
         }
         return null;
     }
-    public CompletableFuture<IngameStatusResponse> getIngameOnlineStatus(String username) {
-        return CompletableFuture.supplyAsync(() -> {
-            HttpUtils.Response res = socialApi.get("/api/v2/mod-status/" + username);
-            if (res.isSuccessful()) {
-                return res.as(IngameStatusResponse.class);
-            }
-            throw new RuntimeException("Error getting ingame online status.");
-        });
-    }
 
     // Presence goes to both backends: CraftShot for new mod versions and the website, CraftProxy
     // so friends on old mod versions still see us online (and our world invites get cleaned up).
@@ -459,6 +528,23 @@ public class FriendManager {
 
     public void setIngameOnline() {
         reportPresence(appearOffline() ? "offline" : "online");
+    }
+
+    private volatile String reportedServer;
+    private long nextServerCheckAt;
+
+    /**
+     * Client thread, every tick: friends hear about joining, leaving or switching a server right away
+     * instead of with the next heartbeat. Hopping through servers is reported every few seconds at most.
+     */
+    public void reportServerChange() {
+        long now = System.currentTimeMillis();
+        if (now < nextServerCheckAt) return;
+        nextServerCheckAt = now + 500;
+        String server = currentServerAddress();
+        if (Objects.equals(server, reportedServer)) return;
+        nextServerCheckAt = now + 3_000;
+        sendHeartbeat();
     }
 
     public void sendHeartbeat() {
@@ -484,13 +570,14 @@ public class FriendManager {
      * {@code idle_seconds} and {@code toasts}: while the player is active and gets message toasts in
      * game, CraftShot sends no phone pushes for messages.
      */
-    private static Object presenceBody(String state) {
+    private static Object presenceBody(String state, String server) {
         Map<String, Object> body = new java.util.HashMap<>();
         body.put("badge", !"offline".equals(state) && ModBadgeManager.showsOwnBadge());
         body.put("idle_seconds", InputActivity.idleSeconds());
         body.put("toasts", ClientSettings.get(ClientSettings.Toggle.MESSAGE_TOASTS));
-        // Friends see the server (as far as the CraftShot privacy settings allow); null clears it.
-        body.put("server", currentServerAddress());
+        // Friends see the server (as far as the CraftShot privacy settings allow). Empty clears it: Gson leaves
+        // null out, and friends would keep seeing the last server.
+        body.put("server", server != null ? server : "");
         return body;
     }
 
@@ -521,9 +608,11 @@ public class FriendManager {
 
     /** Completes with whether CraftShot accepted the update; the CraftProxy call is best effort. */
     private CompletableFuture<Boolean> reportPresence(String state) {
+        String server = currentServerAddress();
+        reportedServer = server;
         CompletableFuture<Void> legacy = CompletableFuture.runAsync(() -> proxyApi.post("/api/mod-status/" + state, new Object()));
         CompletableFuture<Boolean> social = CompletableFuture.supplyAsync(() -> {
-            HttpUtils.Response response = socialApi.post("/api/v2/mod-status/" + state, presenceBody(state));
+            HttpUtils.Response response = socialApi.post("/api/v2/mod-status/" + state, presenceBody(state, server));
             // The CraftShot bell (unread count, new notifications) rides on the heartbeat answer
             if (response.isSuccessful() && !"offline".equals(state)) {
                 net.craftproxy.mod.client.craftshot.CraftShotNotifications.onHeartbeat(response.body());

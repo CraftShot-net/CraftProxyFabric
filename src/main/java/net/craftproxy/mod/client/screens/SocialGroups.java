@@ -183,6 +183,7 @@ final class SocialGroups extends SocialPart {
     /** Friends sorted by name, for the group views. */
     List<UserDto> friendsByName() {
         List<UserDto> sorted = new ArrayList<>(screen.friends);
+        sorted.removeIf(UserDto::isDeveloper);
         sorted.sort(Comparator.comparing(friend -> friend.name().toLowerCase(Locale.ROOT)));
         return sorted;
     }

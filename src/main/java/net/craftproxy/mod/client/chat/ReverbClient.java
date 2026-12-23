@@ -23,11 +23,17 @@ import java.util.function.BiConsumer;
  * <p>
  * Connects to {@code /app/{key}}, authenticates the {@code private-user.{id}} channel through
  * CraftShot's existing {@code /api/v2/messages/broadcasting/auth} endpoint and forwards
- * application events to the given handler. Reconnects every 10s while disconnected.
+ * application events to the given handler. Reconnects every 10s while disconnected, also when the
+ * connection died without a word (standby, network change): Reverb talks at least once a minute, and a
+ * quiet connection is asked with a ping first.
  * The chat service keeps polling as a fallback, so a broken socket never breaks DMs.
  */
 public class ReverbClient implements AutoCloseable {
     private static final Gson GSON = new Gson();
+    /** Quiet for this long: ask with a ping. */
+    private static final long PING_AFTER_MS = 30_000;
+    /** Quiet for this long, ping included: the connection is dead. */
+    private static final long DEAD_AFTER_MS = 55_000;
 
     private final String websocketUrl;
     private final String authBaseUrl;
@@ -45,9 +51,11 @@ public class ReverbClient implements AutoCloseable {
     private volatile String lastError;
     private volatile boolean announced;
     private volatile long connectedAt;
+    private volatile long lastReceivedAt;
+    private final Runnable onSubscribed;
 
     public ReverbClient(ReverbConfigDto config, String authBaseUrl, String token, int userId,
-                        BiConsumer<String, JsonObject> handler) {
+                        BiConsumer<String, JsonObject> handler, Runnable onSubscribed) {
         String scheme = "https".equalsIgnoreCase(config.scheme) ? "wss" : "ws";
         this.websocketUrl = scheme + "://" + config.host + ":" + config.port
                 + "/app/" + config.key + "?protocol=7&client=java&version=1.0&flash=false";
@@ -55,6 +63,7 @@ public class ReverbClient implements AutoCloseable {
         this.token = token;
         this.channel = "private-user." + userId;
         this.handler = handler;
+        this.onSubscribed = onSubscribed;
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "CraftShotReverb");
@@ -78,18 +87,24 @@ public class ReverbClient implements AutoCloseable {
             if (!subscribed && connectedAt > 0 && System.currentTimeMillis() - connectedAt > 15_000) {
                 logError("subscription stuck, reconnecting");
                 abortSocket();
+            } else if (subscribed && System.currentTimeMillis() - lastReceivedAt > DEAD_AFTER_MS) {
+                logError("connection went silent, reconnecting");
+                abortSocket();
             } else {
+                if (subscribed && System.currentTimeMillis() - lastReceivedAt > PING_AFTER_MS) {
+                    send("{\"event\":\"pusher:ping\",\"data\":{}}");
+                }
                 return;
             }
         }
 
         try {
-            socket = http.newWebSocketBuilder()
+            // onOpen stores the socket; the subscription can already be done when get() returns
+            subscribed = false;
+            http.newWebSocketBuilder()
                     .connectTimeout(Duration.ofSeconds(5))
                     .buildAsync(URI.create(websocketUrl), new Listener())
                     .get(10, TimeUnit.SECONDS);
-            connectedAt = System.currentTimeMillis();
-            subscribed = false;
         } catch (Exception e) {
             logError("connect failed: " + e.getMessage());
             socket = null;
@@ -206,6 +221,7 @@ public class ReverbClient implements AutoCloseable {
                     }
                     announced = true;
                     lastError = null;
+                    onSubscribed.run();
                 }
                 case "pusher:ping" -> send("{\"event\":\"pusher:pong\",\"data\":{}}");
                 case "pusher:error" -> {
@@ -230,7 +246,9 @@ public class ReverbClient implements AutoCloseable {
             return null;
         }
         JsonElement data = event.get("data");
-        return data.isJsonObject() ? data.getAsJsonObject() : GSON.fromJson(data.getAsString(), JsonObject.class);
+        if (data.isJsonPrimitive()) data = GSON.fromJson(data.getAsString(), JsonElement.class);
+        // PHP sends an empty payload as a list
+        return data != null && data.isJsonObject() ? data.getAsJsonObject() : new JsonObject();
     }
 
     private void logError(String message) {
@@ -247,12 +265,19 @@ public class ReverbClient implements AutoCloseable {
         public void onOpen(WebSocket webSocket) {
             // connection_established can arrive before buildAsync().get() returns,
             // so assign the socket here before any message is handled.
+            if (closed) {
+                webSocket.abort();
+                return;
+            }
+            lastReceivedAt = connectedAt = System.currentTimeMillis();
             socket = webSocket;
             webSocket.request(1);
         }
 
         @Override
         public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+            if (webSocket != socket) return null; // Replaced by a newer connection
+            lastReceivedAt = System.currentTimeMillis();
             buffer.append(data);
             if (last) {
                 String text = buffer.toString();
@@ -265,6 +290,7 @@ public class ReverbClient implements AutoCloseable {
 
         @Override
         public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+            if (webSocket != socket) return null;
             logError("closed (" + statusCode + " " + reason + ")");
             socket = null;
             subscribed = false;
@@ -275,6 +301,7 @@ public class ReverbClient implements AutoCloseable {
 
         @Override
         public void onError(WebSocket webSocket, Throwable error) {
+            if (webSocket != socket) return;
             logError("error: " + (error == null ? "unknown" : error.getMessage()));
             socket = null;
             subscribed = false;

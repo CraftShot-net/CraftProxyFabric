@@ -396,6 +396,7 @@ final class SocialSidebar extends SocialPart {
 
     private Node avatar(Chat chat, int size) {
         return chat.group() != null ? screen.groups.avatar(chat.group(), size)
+                : chat.friend().isDeveloper() ? head(skin(chat.friend()), size)
                 : head(skin(chat.friend()), size, screen.presence.statusColor(chat.name()));
     }
 
@@ -419,6 +420,8 @@ final class SocialSidebar extends SocialPart {
             subtitle = text(who + last.previewText()).color(unread > 0 ? Theme.TEXT_SECONDARY : Theme.TEXT_MUTED);
         } else if (chat.group() != null) {
             subtitle = text(screen.groups.memberSummary(chat.group())).muted();
+        } else if (chat.friend().isDeveloper()) {
+            subtitle = text(trs("developer")).color(Theme.ACCENT_HOVER);
         } else if (online) {
             subtitle = text(presence.onlineText(chat.name())).color(Theme.mix(presence.statusColor(chat.name()), Theme.TEXT_MUTED, 0.35F));
         } else {

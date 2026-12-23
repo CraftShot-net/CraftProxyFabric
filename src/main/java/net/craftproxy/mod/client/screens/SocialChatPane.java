@@ -132,6 +132,12 @@ final class SocialChatPane extends SocialPart {
     private int drawFriendHeader(UserDto friend) {
         SocialPresence presence = screen.presence;
         String name = friend.name();
+        if (friend.isDeveloper()) {
+            // Not a friend: messages only, no status, calls or world invites
+            return drawHeader(head(skin(friend), 22), name, text(trs("developer")).color(Theme.ACCENT_HOVER),
+                    () -> CraftShotScreen.openProfile(name), (x, y) -> screen.people.openFriendMenu(friend, x, y),
+                    searchButton(), button(screen.moreButton, 18));
+        }
         String seen = presence.lastSeenText(name);
         Text status = presence.isOnline(name) ? text(presence.onlineText(name)).color(presence.statusColor(name))
                 : text(seen != null ? trs("status.offline_last_seen", seen) : trs("status.offline")).muted();
