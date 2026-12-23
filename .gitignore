@@ -51,6 +51,8 @@ versions/
 !.idea/runConfigurations/Run_Active_Client.xml
 !.idea/runConfigurations/Run_Active_Server.xml
 !.idea/runConfigurations/Client_*.xml
+# Personal: second client with the own alt account
+.idea/runConfigurations/*CyberStinker*.xml
 
 # Cosmetic artwork is managed in the dashboard
 cosmetics-art/
