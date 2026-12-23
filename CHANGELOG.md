@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.10.1
+
+- Friends, requests, chats, world invites and online status now update live instead of being checked every few seconds. The friends menu is up to date as soon as you open it.
+- "Now playing on ..." notifications arrive within seconds when a friend joins or switches servers.
+- Lost connections are noticed faster, and missed messages are loaded once you are back online.
+- World invites can no longer be sent to friends who are playing without CraftProxy, as they would never see them.
+- The chat with the CraftProxy developer is now labelled as such instead of looking like a regular friend.
+- Fixed: friends kept seeing you on a server after you had left it.
+
 ## 1.10.0
 
 - New look for every CraftProxy menu: black, calm surfaces with thin lines, a smooth font, rounded corners and new icons that stay sharp at every GUI scale.
