@@ -66,14 +66,15 @@ public final class ClientCompat {
         //?}
     }
 
-    /** Opens the integrated server to LAN on {@link #LAN_PORT}, keeping the world's default game mode. */
+    /** Opens the integrated server to LAN on {@link #LAN_PORT}, with the game mode and guest commands set in the host menu. */
     public static void publishLan(IntegratedServer server) {
+        if (server.isPublished()) return;
         //? if >=26.3 {
-        server.publishServer(MinecraftServer.MultiplayerScope.LAN, false, LAN_PORT);
+        server.publishServer(MinecraftServer.MultiplayerScope.LAN, LAN_PORT);
         //?} else if >=26.2 {
-        //server.publishServer(MinecraftServer.MultiplayerScope.LAN, server.getDefaultGameType(), false, LAN_PORT);
+        //server.publishServer(MinecraftServer.MultiplayerScope.LAN, server.getDefaultGameType(), HostControls.guestCommands(server), LAN_PORT);
         //?} else {
-        //server.publishServer(server.getDefaultGameType(), false, LAN_PORT);
+        //server.publishServer(server.getDefaultGameType(), HostControls.guestCommands(server), LAN_PORT);
         //?}
     }
 

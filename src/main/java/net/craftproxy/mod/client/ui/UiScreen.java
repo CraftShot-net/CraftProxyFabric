@@ -87,8 +87,9 @@ public abstract class UiScreen extends Screen {
         return false;
     }
 
+    /** Runs what was drawn under the mouse; screens with text fields or scroll areas handle those first. */
     protected boolean onMouseClicked(double mouseX, double mouseY, int button) {
-        return false;
+        return hits.click(mouseX, mouseY, button);
     }
 
     protected boolean onMouseDragged(double mouseX, double mouseY, int button) {

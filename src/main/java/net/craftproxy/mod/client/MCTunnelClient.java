@@ -1,8 +1,10 @@
 package net.craftproxy.mod.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
+//? if >=1.13 {
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+//?}
 import net.craftproxy.mod.CraftProxy;
 import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
@@ -25,6 +27,7 @@ import net.craftproxy.mod.client.managers.ModBadgeManager;
 import net.craftproxy.mod.client.managers.TunnelManager;
 import net.craftproxy.mod.client.managers.WardrobeManager;
 import net.craftproxy.mod.client.rpc.DiscordRPCManager;
+import net.craftproxy.mod.client.screens.HostScreen;
 import net.craftproxy.mod.client.screens.SettingsScreen;
 import net.craftproxy.mod.client.screens.ScreenshotsScreen;
 import net.craftproxy.mod.client.screens.SocialScreen;
@@ -289,13 +292,16 @@ public class MCTunnelClient {
         }
     }
 
+    //? if >=1.13 {
     public static <S> void registerCommands(CommandDispatcher<S> dispatcher) {
         // Run by the [Upload] link next to "Saved screenshot as ...".
         ScreenshotUploads.registerCommand(dispatcher);
         dispatcher.register(LiteralArgumentBuilder.<S>literal("host").executes(ctx -> host()));
     }
+    //?}
 
-    private static int host() {
+    /** The {@code /host} command. */
+    public static int host() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.getSingleplayerServer() == null) {
             ClientCompat.chat(tr("singleplayer_required").withStyle(ChatFormatting.RED));
@@ -542,6 +548,31 @@ public class MCTunnelClient {
         boolean labeled = !ClientSettings.get(Toggle.COMPACT_MENU_BUTTONS) && x + 2 + columnW <= width - 4;
         if (labeled) addColumn(entries, x + 2, y, columnW, addWidget);
         else addColumn(entries, x, y, 0, addWidget);
+        if (Minecraft.getInstance().getSingleplayerServer() != null) replaceLanButton(screen, addWidget);
+    }
+
+    /** Minecraft's button for opening the world to others; it is greyed out as soon as the world is open. */
+    //? if >=26.3 {
+    private static final String LAN_BUTTON = "options.worldOptions.button";
+    //?} else if >=26.2 {
+    //private static final String LAN_BUTTON = "menu.multiplayerOptions.button";
+    //?} else {
+    //private static final String LAN_BUTTON = "menu.shareToLan";
+    //?}
+
+    /** Puts the host menu in the place of the LAN button. */
+    private static void replaceLanButton(Screen screen, Consumer<AbstractWidget> addWidget) {
+        String text = Component.translatable(LAN_BUTTON).getString();
+        findButtonByText(screen, text).ifPresent(lan -> {
+            //? if >=1.13 {
+            ClientCompat.setVisible(lan, false);
+            //?} else {
+            /*((net.craftproxy.mod.legacy.mc.client.gui.screens.VanillaScreen) screen).hideButton(text);
+            *///?}
+            Component label = tr(tunnelClient.isStarting() ? "manage_world_button" : "host_world_button");
+            addWidget.accept(new LabeledButton(lan.getX(), lan.getY(), lan.getWidth(), lan.getHeight(), label, null, Icon.WORLD,
+                    button -> ClientCompat.setScreen(new HostScreen(screen))));
+        });
     }
 
     /**
