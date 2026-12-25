@@ -1,6 +1,10 @@
 package net.craftproxy.mod.client.compat;
 
 import com.mojang.authlib.GameProfile;
+import net.craftproxy.mod.client.screens.BanScreen;
+import net.craftproxy.mod.client.screens.CraftShotScreen;
+import net.craftproxy.mod.client.screens.SocialScreen;
+import net.craftproxy.mod.client.social.AccountBan;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.toasts.Toast;
@@ -49,6 +53,11 @@ public final class ClientCompat {
     }
 
     public static void setScreen(Screen screen) {
+        if (AccountBan.current() != null && (screen instanceof SocialScreen || screen instanceof CraftShotScreen)) {
+            Screen current = currentScreen();
+            if (current instanceof BanScreen) return;
+            screen = new BanScreen(current);
+        }
         //? if >=26.2 {
         Minecraft.getInstance().gui.setScreen(screen);
         //?} else {

@@ -31,6 +31,7 @@ import net.craftproxy.mod.client.screens.HostScreen;
 import net.craftproxy.mod.client.screens.SettingsScreen;
 import net.craftproxy.mod.client.screens.ScreenshotsScreen;
 import net.craftproxy.mod.client.screens.SocialScreen;
+import net.craftproxy.mod.client.social.AccountBan;
 import net.craftproxy.mod.client.social.WorldGroups;
 import net.craftproxy.mod.client.screens.WardrobeScreen;
 import net.craftproxy.mod.client.ui.Icon;
@@ -212,6 +213,7 @@ public class MCTunnelClient {
         refreshMenuButtons();
         SkinManager.tick(mc);
         WorldGroups.tick(mc);
+        AccountBan.tick();
         InputActivity.tick(mc);
         if (apiToken != null && FriendManager.isInitialized()) FriendManager.getInstance().reportServerChange();
         net.craftproxy.mod.client.voice.Calls.tick();

@@ -1,6 +1,7 @@
 package net.craftproxy.mod.client.utils;
 
 import com.google.gson.Gson;
+import net.craftproxy.mod.client.social.AccountBan;
 
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
@@ -159,8 +160,10 @@ public final class HttpUtils {
         } catch (Exception e) {
             throw new HttpUtilsException("Request failed: " + request.uri(), e);
         }
-        if (response.statusCode() == 401 && onUnauthorized != null) {
-            onUnauthorized.run();
+        // Only the clients with the player's CraftShot token have this callback
+        if (onUnauthorized != null) {
+            if (response.statusCode() == 401) onUnauthorized.run();
+            AccountBan.onResponse(response.statusCode(), response.body());
         }
         return new Response(response.statusCode(), response.body());
     }

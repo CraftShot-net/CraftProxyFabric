@@ -6,6 +6,7 @@ import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
 import net.craftproxy.mod.client.compat.HostControls;
 import net.craftproxy.mod.client.managers.TunnelManager;
+import net.craftproxy.mod.client.social.AccountBan;
 import net.craftproxy.mod.client.ui.Icon;
 import net.craftproxy.mod.client.ui.ScrollArea;
 import net.craftproxy.mod.client.ui.Theme;
@@ -149,6 +150,11 @@ public class HostScreen extends UiScreen {
             state = column(text(address).bold(), text(tr("online.description")).small().secondary().wrap()).gap(Space.S).grow();
             action = row(button("copy", tr("copy"), Icon.COPY, UiButton.Style.PRIMARY, false, null, BUTTON_H, () -> copy(address)),
                     button("stop", tr("stop"), null, UiButton.Style.SECONDARY, false, null, BUTTON_H, () -> askStop(server, guests))).gap(Space.S);
+        } else if (AccountBan.current() != null) {
+            state = column(text(tr("banned")).bold().color(Theme.DANGER_HOVER), text(tr("banned.description")).small().secondary().wrap())
+                    .gap(Space.S).grow();
+            action = button("ban", tr("banned.details"), null, UiButton.Style.SECONDARY, false, null, BUTTON_H,
+                    () -> ClientCompat.setScreen(new BanScreen(this)));
         } else {
             state = column(text(tr(starting ? "starting" : "offline")).bold(),
                     text(tr("offline.description")).small().secondary().wrap()).gap(Space.S).grow();
