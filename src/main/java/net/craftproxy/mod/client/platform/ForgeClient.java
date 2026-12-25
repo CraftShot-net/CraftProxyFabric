@@ -1,6 +1,6 @@
 package net.craftproxy.mod.client.platform;
 
-//? if forge {
+//? if forge && >=1.13 {
 /*import net.craftproxy.mod.client.MCTunnelClient;
 import net.craftproxy.mod.client.compat.Gfx;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;

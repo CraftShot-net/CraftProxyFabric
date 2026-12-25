@@ -2,6 +2,7 @@ package net.craftproxy.mod.client.rpc;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 
 public class PartyRichPresence implements CraftProxyDiscordIPC.RichPresenceJson {
 
@@ -113,8 +114,8 @@ public class PartyRichPresence implements CraftProxyDiscordIPC.RichPresenceJson 
             party.addProperty("id", partyId);
 
             JsonArray size = new JsonArray();
-            size.add(partySize);
-            size.add(partyMax);
+            size.add(new JsonPrimitive(partySize));
+            size.add(new JsonPrimitive(partyMax));
             party.add("size", size);
 
             o.add("party", party);
@@ -133,7 +134,7 @@ public class PartyRichPresence implements CraftProxyDiscordIPC.RichPresenceJson 
             b2.addProperty("url", button2Url);
             buttons.add(b2);
         }
-        if (!buttons.isEmpty()) {
+        if (buttons.size() > 0) {
             o.add("buttons", buttons);
         }
 

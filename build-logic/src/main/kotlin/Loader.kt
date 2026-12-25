@@ -1,8 +1,12 @@
 @file:Suppress("unused")
 
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import me.modmuss50.mpp.platforms.modrinth.ModrinthEnvironment
 import org.gradle.api.NamedDomainObjectContainer
@@ -130,11 +134,34 @@ sealed class Loader(val id: String) {
 		val mixinConfigAttribute = "MixinConfigs"
 	}
 
+	/** Forge for Minecraft 1.8.9: described by a mcmod.info, and the mod uses no mixins there. */
+	object LegacyForge : Loader("forge") {
+		override val modManifestPath = "mcmod.info"
+		override val excludedResources = listOf(
+			"fabric.mod.json", "META-INF/mods.toml", "META-INF/neoforge.mods.toml", "*.mixins.json",
+			"aw/*", ".cache", "pack.mcmeta"
+		)
+
+		override fun generateManifest(ctx: Context): String = JSON.encodeToString(buildJsonArray {
+			addJsonObject {
+				put("modid", ctx.modId)
+				put("name", ctx.modName)
+				put("description", ctx.description)
+				put("version", ctx.baseVersion)
+				put("mcversion", ctx.currentMcVersion)
+				put("url", ctx.homepageUrl)
+				putJsonArray("authorList") { ctx.authors.forEach { add(it) } }
+				put("logoFile", "assets/${ctx.modId}/icon.png")
+			}
+		})
+	}
+
 	companion object {
 		fun of(id: String): Loader = when (id) {
 			"fabric" -> Fabric
 			"neoforge" -> NeoForge
 			"forge" -> Forge
+			"legacy" -> LegacyForge
 			else -> error("Unknown loader: '$id'")
 		}
 	}

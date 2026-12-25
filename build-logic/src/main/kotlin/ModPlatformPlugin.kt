@@ -48,6 +48,11 @@ abstract class ModPlatformPlugin @Inject constructor() : Plugin<Project> {
 				extension.sourcesJarTask.convention("sourcesJar")
 			}
 
+			is Loader.LegacyForge -> {
+				extension.jarTask.convention("reobfJar")
+				extension.sourcesJarTask.convention("sourcesJar")
+			}
+
 			else -> {
 				extension.jarTask.convention("jar")
 				extension.sourcesJarTask.convention("sourcesJar")
@@ -71,7 +76,7 @@ abstract class ModPlatformPlugin @Inject constructor() : Plugin<Project> {
 		val ctx = Context(
 			project = this,
 			extension = extension,
-			loader = Loader.of(extension.loader.get()),
+			loader = inferredLoader,
 			stonecutter = project.sc
 		)
 		configureProject(ctx)
@@ -109,10 +114,10 @@ abstract class ModPlatformPlugin @Inject constructor() : Plugin<Project> {
 		extensions.configure<JavaPluginExtension>("java") {
 			withSourcesJar()
 			withJavadocJar()
-			sourceCompatibility = ctx.javaVersion
-			targetCompatibility = ctx.javaVersion
+			sourceCompatibility = ctx.compileJavaVersion
+			targetCompatibility = ctx.compileJavaVersion
 			toolchain {
-				languageVersion.set(JavaLanguageVersion.of(ctx.javaVersion.majorVersion))
+				languageVersion.set(JavaLanguageVersion.of(ctx.compileJavaVersion.majorVersion))
 			}
 		}
 	}
@@ -177,7 +182,9 @@ abstract class ModPlatformPlugin @Inject constructor() : Plugin<Project> {
 	private fun Project.configureFletchingTable(ctx: Context) {
 		extensions.configure<FletchingTableExtension> {
 			// All CraftProxy mixins are client-side.
-			mixins.create("main") { mixin("default", "${ctx.modId}.mixins.json") { env("client") } }
+			if (ctx.loader !is Loader.LegacyForge) {
+				mixins.create("main") { mixin("default", "${ctx.modId}.mixins.json") { env("client") } }
+			}
 			j52j.register("main") { extension("json", "**/*.json5") }
 		}
 	}

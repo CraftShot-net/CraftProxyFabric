@@ -10,8 +10,10 @@ import net.craftproxy.mod.client.dto.CosmeticsBatchResponseDto;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
+//? if >=1.13 {
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+//?}
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -52,6 +54,7 @@ public class CapeManager {
         scheduler.scheduleWithFixedDelay(CapeManager::flushPendingLookups, 2, 2, TimeUnit.SECONDS);
     }
 
+    //? if >=1.13 {
     /**
      * Called from CustomCapeLayer.submit() every frame -- must never block.
      */
@@ -65,6 +68,7 @@ public class CapeManager {
         if (!(entity instanceof Player player)) return null;
         return getCapeForUUID(player.getUUID());
     }
+    //?}
 
     public static Identifier getCapeForUUID(UUID uuid) {
         if (uuid == null || !capesVisibleFor(uuid)) return null;

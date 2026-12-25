@@ -17,6 +17,7 @@ The versions are the most played modpack versions on Modrinth:
 | 1.21.11        | 21   | Fabric           |                                    |
 | 1.21 – 1.21.1  | 21   | Fabric, NeoForge |                                    |
 | 1.20.1         | 17   | Fabric, Forge    |                                    |
+| 1.8.9          | 8    | Forge            | adapters in `src/legacy`           |
 
 ## Development
 
@@ -60,6 +61,14 @@ Most API differences are hidden behind `net.craftproxy.mod.client.compat`:
 * `SkinData` – version independent player skin
 
 `ResourceLocation` (before 1.21.11) and `Identifier` are swapped automatically, see `build.fabric.gradle.kts`.
+
+### Minecraft 1.8.9
+
+The shared code in `src/main` is compiled for 1.8.9 as if it were 1.20.1: `build.legacy.gradle.kts` redirects its
+imports of `net.minecraft`, `com.mojang.blaze3d` and `java.net.http` to the adapters in `src/legacy`. If shared code
+uses a new Minecraft method, add it to the adapter; use `//? if >=1.13` for what 1.8.9 cannot do. The code may use
+Java 21 syntax and is converted to Java 8 for the game. Needs Gradle on Java 25 or 26, newer ones fail.
+There are no mixins on 1.8.9: capes, name badges and the own name tag are Forge events in `PlayerCosmetics`.
 
 ### Loader-specific code
 

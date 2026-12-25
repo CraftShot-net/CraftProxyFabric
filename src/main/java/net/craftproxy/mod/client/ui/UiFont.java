@@ -3,6 +3,7 @@ package net.craftproxy.mod.client.ui;
 import net.craftproxy.mod.CraftProxy;
 import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
+//? if >=1.13
 import net.craftproxy.mod.client.mixin.FontAccessorMixin;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -92,7 +93,12 @@ public final class UiFont {
             }
         });
     }
-    //?} else {
+    //?} else if <1.13 {
+    /*// The adapter already picks the font file for the GUI scale.
+    private static Font create() {
+        return new Font();
+    }
+    *///?} else {
     /*private static Font create() {
         return new Font(id -> ((FontAccessorMixin) Minecraft.getInstance().font).craftproxy$fonts()
                 .apply(scaled(Style.DEFAULT_FONT.equals(id) ? REGULAR : id)), false);

@@ -11,10 +11,15 @@ import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.fml.loading.FMLPaths;
 *///?}
-//? if forge {
+//? if forge && >=1.13 {
 /*import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.loading.FMLLoader;
 import net.minecraftforge.fml.loading.FMLPaths;
+*///?}
+//? if <1.13 {
+/*import net.minecraftforge.common.ForgeVersion;
+import net.minecraftforge.fml.common.Loader;
+import net.minecraftforge.fml.common.ModContainer;
 *///?}
 
 import java.nio.file.FileSystems;
@@ -38,6 +43,8 @@ public final class Platform {
     public static Path configDir() {
         //? if fabric {
         return FabricLoader.getInstance().getConfigDir();
+        //?} else if <1.13 {
+        //return Loader.instance().getConfigDir().toPath();
         //?} else {
         //return FMLPaths.CONFIGDIR.get();
         //?}
@@ -46,6 +53,8 @@ public final class Platform {
     public static boolean isModLoaded(String modId) {
         //? if fabric {
         return FabricLoader.getInstance().isModLoaded(modId);
+        //?} else if <1.13 {
+        //return Loader.isModLoaded(modId);
         //?} else {
         //return ModList.get().isLoaded(modId);
         //?}
@@ -54,6 +63,8 @@ public final class Platform {
     public static boolean isDevelopment() {
         //? if fabric {
         return FabricLoader.getInstance().isDevelopmentEnvironment();
+        //?} else if <1.13 {
+        //return net.craftproxy.mod.legacy.LegacyPlatform.isDevelopment();
         //?} else {
         //return !FMLLoader.isProduction();
         //?}
@@ -65,7 +76,11 @@ public final class Platform {
         return FabricLoader.getInstance().getModContainer(modId)
                 .map(container -> container.getMetadata().getVersion().getFriendlyString())
                 .orElse(null);
-        //?} else {
+        //?} else if <1.13 {
+        /*if (modId.equals("minecraft")) return ForgeVersion.mcVersion;
+        ModContainer mod = Loader.instance().getIndexedModList().get(modId);
+        return mod == null ? null : mod.getVersion();
+        *///?} else {
         /*return ModList.get().getModContainerById(modId)
                 .map(container -> container.getModInfo().getVersion().toString())
                 .orElse(null);
@@ -81,7 +96,10 @@ public final class Platform {
         if (origin.getKind() != ModOrigin.Kind.PATH) return null;
         List<Path> paths = origin.getPaths();
         Path file = paths.size() == 1 ? paths.get(0) : null;
-        //?} else {
+        //?} else if <1.13 {
+        /*ModContainer mod = Loader.instance().getIndexedModList().get(CraftProxy.MOD_ID);
+        Path file = mod == null || mod.getSource() == null ? null : mod.getSource().toPath();
+        *///?} else {
         /*var info = ModList.get().getModFileById(CraftProxy.MOD_ID);
         Path file = info == null ? null : info.getFile().getFilePath();
         *///?}

@@ -1,7 +1,5 @@
 package net.craftproxy.mod.client.screens;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.craftproxy.mod.client.compat.ClientCompat;
 import net.craftproxy.mod.client.compat.Gfx;
@@ -68,7 +66,6 @@ public class WardrobeScreen extends UiScreen {
     private final List<PlayerCosmeticEntryDto> cosmetics = new CopyOnWriteArrayList<>();
     private Consumer<List<PlayerCosmeticEntryDto>> cosmeticsListener;
     private boolean loading;
-    private static final Logger LOGGER = LoggerFactory.getLogger("CraftProxy/Wardrobe");
     private String pendingCosmeticId;
     private PlayerCosmeticEntryDto hoveredCosmetic;
     private boolean redeeming;
@@ -300,7 +297,7 @@ public class WardrobeScreen extends UiScreen {
                     setCosmetics(WardrobeManager.getInstance().getCachedCosmetics());
                 }))
                 .exceptionally(ex -> {
-                    LOGGER.warn("Could not toggle cosmetic {}", entry.cosmeticId(), ex);
+                    System.err.println("[CraftProxy] Could not toggle cosmetic " + entry.cosmeticId() + ": " + ex);
                     this.minecraft.execute(() -> {
                         pendingCosmeticId = null;
                         showNotice(tr("error.toggle_failed"), Icon.CLOSE, Theme.DANGER);

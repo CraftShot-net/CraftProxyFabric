@@ -109,7 +109,7 @@ public final class ModBadgeManager {
     }
 
     /** The logos to draw next to {@code uuid}, or {@code null} for none; queues unknown players. */
-    private static String glyphs(UUID uuid) {
+    public static String glyphs(UUID uuid) {
         if (uuid == null || MCTunnelClient.craftshotToken == null) return null;
 
         Minecraft mc = Minecraft.getInstance();
@@ -126,6 +126,11 @@ public final class ModBadgeManager {
             PENDING.add(uuid);
         }
         return cached != null && cached.user() != null ? cached.user().glyphs() : null;
+    }
+
+    /** Image of one of the {@link #glyphs}, for Minecraft versions whose fonts cannot hold them. */
+    public static String texture(char glyph) {
+        return glyph == CRAFTSHOT_GLYPH.charAt(0) ? "textures/font/badge_craftshot.png" : "textures/font/badge.png";
     }
 
     /** Whether this player's own badge is visible to others right now. */

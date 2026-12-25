@@ -5,6 +5,8 @@ mod-publish = "2.1.1"
 loomx = "0.4.1"
 neoforge-moddev = "2.0.147"
 foojay = "1.0.0"
+unimined = "1.4.1"
+jvmdowngrader = "2.0.1"
 devtools-ksp = "2.2.10-2.0.2"
 kotlin-jvm = "2.2.10"
 fletching-table = "0.1.0-alpha.23"
@@ -36,3 +38,5 @@ devtools-ksp = { id = "com.google.devtools.ksp", version.ref = "devtools-ksp" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin-jvm" }
 fletching-table = { id = "dev.kikugie.fletching-table", version.ref = "fletching-table" }
 legacyforge-moddev = { id = "net.neoforged.moddev.legacyforge", version.ref = "neoforge-moddev" }
+unimined = { id = "xyz.wagyourtail.unimined", version.ref = "unimined" }
+jvmdowngrader = { id = "xyz.wagyourtail.jvmdowngrader", version.ref = "jvmdowngrader" }

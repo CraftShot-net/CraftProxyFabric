@@ -560,8 +560,10 @@ public final class CallSession implements AutoCloseable {
      * so the render thread hands its own over (call this on the render thread).
      */
     public void attachOpenAl() {
+        //? if >=1.13 {
         org.lwjgl.openal.ALCapabilities caps = org.lwjgl.openal.AL.getCapabilities();
         audio.execute(() -> org.lwjgl.openal.AL.setCurrentThread(caps));
+        //?}
     }
 
     private boolean loggedPlayError;

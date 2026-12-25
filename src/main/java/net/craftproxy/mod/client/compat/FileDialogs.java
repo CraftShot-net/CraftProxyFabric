@@ -9,7 +9,7 @@ import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.Pointer;
 
 import java.nio.ByteBuffer;
-//?} else {
+//?} else if >=1.13 {
 /*import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.tinyfd.TinyFileDialogs;
@@ -75,7 +75,11 @@ public final class FileDialogs {
         long window = Minecraft.getInstance().getWindow().handle();
         SDLDialog.SDL_ShowOpenFileDialog(self[0], MemoryUtil.NULL, window, filters, (CharSequence) null, true);
     }
-    //?} else {
+    //?} else if <1.13 {
+    /*private static List<Path> openTinyfd(String title, String filterName) {
+        return net.craftproxy.mod.legacy.NativeFiles.open(title, filterName, IMAGE_EXTENSIONS);
+    }
+    *///?} else {
     /*private static List<Path> openTinyfd(String title, String filterName) {
         String result;
         try (MemoryStack stack = MemoryStack.stackPush()) {

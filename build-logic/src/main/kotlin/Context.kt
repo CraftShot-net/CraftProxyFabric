@@ -120,4 +120,14 @@ class Context(
 			else -> JavaVersion.VERSION_1_8
 		}
 	}
+
+	/** The sources need Java 21; for a game on Java 8 JvmDowngrader converts the compiled classes. */
+	val compileJavaVersion: JavaVersion by lazy {
+		if (javaVersion < JavaVersion.VERSION_17) JavaVersion.VERSION_21 else javaVersion
+	}
+
+	/** `publish.enabled = false` in stonecutter.properties.toml keeps a version out of releases. */
+	val publishEnabled: Boolean by lazy {
+		project.sc.properties.rawOrNull("publish.enabled")?.to<Boolean>() ?: true
+	}
 }

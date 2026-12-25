@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import net.craftproxy.mod.CraftProxy;
 import net.craftproxy.mod.client.config.ClientSettings;
 import net.craftproxy.mod.client.config.ClientSettings.Toggle;
@@ -90,9 +91,9 @@ public final class AutoUpdater {
 
         JsonObject body = new JsonObject();
         JsonArray loaders = new JsonArray();
-        loaders.add(Platform.LOADER);
+        loaders.add(new JsonPrimitive(Platform.LOADER));
         JsonArray gameVersions = new JsonArray();
-        gameVersions.add(mcVersion);
+        gameVersions.add(new JsonPrimitive(mcVersion));
         body.add("loaders", loaders);
         body.add("game_versions", gameVersions);
 
@@ -212,11 +213,11 @@ public final class AutoUpdater {
         Path log = updateDir().resolve("update.log");
         new ProcessBuilder(
                 java.toString(), "-Xmx32m", "-cp", helperRoot.toString(), UpdateSwapper.class.getName(),
-                Long.toString(ProcessHandle.current().pid()),
+                /*? if >=1.13 {*/Long.toString(ProcessHandle.current().pid())/*?} else {*//*"0"*//*?}*/,
                 p.currentJar().toString(), p.downloaded().toString(), p.target().toString())
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.to(log.toFile()))
-                .redirectInput(ProcessBuilder.Redirect.from(nullDevice()))
+                /*? if >=1.13 {*/.redirectInput(ProcessBuilder.Redirect.from(nullDevice()))/*?}*/
                 .start();
     }
 
@@ -255,7 +256,7 @@ public final class AutoUpdater {
 
     private static JsonObject primaryFile(JsonObject version) {
         JsonArray files = version.getAsJsonArray("files");
-        if (files == null || files.isEmpty()) return null;
+        if (files == null || files.size() == 0) return null;
         for (JsonElement element : files) {
             JsonObject file = element.getAsJsonObject();
             if (file.has("primary") && file.get("primary").getAsBoolean()) return file;

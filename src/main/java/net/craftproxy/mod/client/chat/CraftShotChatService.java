@@ -9,7 +9,7 @@ import net.craftproxy.mod.client.managers.FriendManager;
 import net.craftproxy.mod.client.utils.HttpUtils;
 import net.minecraft.client.resources.language.I18n;
 
-import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -1447,7 +1447,7 @@ public class CraftShotChatService implements ChatService, AutoCloseable {
             return fallback;
         }
         try {
-            return Instant.parse(iso).toEpochMilli();
+            return OffsetDateTime.parse(iso).toInstant().toEpochMilli(); // Instant.parse takes offsets only since Java 12
         } catch (Exception ignored) {
             return fallback;
         }

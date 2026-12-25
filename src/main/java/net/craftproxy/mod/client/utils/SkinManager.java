@@ -235,7 +235,7 @@ public class SkinManager {
         //?}
     }
 
-    private static String profileName(GameProfile profile) {
+    public static String profileName(GameProfile profile) {
         //? if >=1.21.9 {
         return profile.name();
         //?} else {

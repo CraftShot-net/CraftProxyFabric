@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -119,7 +120,7 @@ final class SocialPresence extends SocialPart {
         String s = raw.trim();
         if (s.isEmpty()) return null;
         try {
-            return Instant.parse(s);
+            return OffsetDateTime.parse(s).toInstant(); // Instant.parse takes offsets only since Java 12
         } catch (DateTimeParseException ignored) {
         }
         try {

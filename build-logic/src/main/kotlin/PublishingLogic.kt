@@ -57,6 +57,10 @@ fun Project.configureMavenPublishing(ctx: Context) {
 }
 
 fun Project.configureModPublishing(ctx: Context) {
+	if (!ctx.publishEnabled) {
+		// Without platforms publishMods has nothing to upload, so a release skips this version.
+		return
+	}
 	val releaseType = releaseTypeFromChannelTag(ctx.channelTag)
 
 	extensions.configure<ModPublishExtension>("publishMods") {

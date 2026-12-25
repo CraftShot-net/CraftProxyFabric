@@ -4,11 +4,13 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+//? if >=1.13 {
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+//?}
 import net.craftproxy.mod.client.MCTunnelClient;
 import net.craftproxy.mod.client.chat.ChatAttachment;
 import net.craftproxy.mod.client.chat.ChatSendException;
@@ -155,6 +157,7 @@ public final class ScreenshotUploads {
      * {@code /craftproxy upload <id>} and {@code /craftproxy view <id>}: run by the chat links, not
      * meant to be typed. {@code /craftproxy screenshots} opens the screenshot manager.
      */
+    //? if >=1.13 {
     public static <S> void registerCommand(CommandDispatcher<S> dispatcher) {
         dispatcher.register(LiteralArgumentBuilder.<S>literal("craftproxy")
                 .then(LiteralArgumentBuilder.<S>literal("upload")
@@ -168,9 +171,10 @@ public final class ScreenshotUploads {
                                 .executes(ctx -> showPost(StringArgumentType.getString(ctx, "guid")))))
                 .then(LiteralArgumentBuilder.<S>literal("screenshots").executes(ctx -> view(0))));
     }
+    //?}
 
     /** Opens the manager, on the screenshot of link {@code id} if it still exists (0: the gallery). */
-    private static int view(int id) {
+    public static int view(int id) {
         Entry entry = id > 0 ? PENDING.get(id) : null;
         File file = entry != null ? entry.file : null;
         if (id > 0 && (file == null || !file.isFile())) {
@@ -183,13 +187,13 @@ public final class ScreenshotUploads {
     }
 
     /** {@code /craftproxy post <guid>} from the chat link after an upload: the post in CraftShot in game. */
-    private static int showPost(String guid) {
+    public static int showPost(String guid) {
         // The chat screen closes after running the command; open CraftShot on the next tick.
         MCTunnelClient.runNextTick(() -> CraftShotScreen.openPost(guid));
         return 1;
     }
 
-    private static int upload(int id) {
+    public static int upload(int id) {
         Entry entry = PENDING.get(id);
         if (entry == null || !entry.file.isFile()) {
             if (!enabled()) {

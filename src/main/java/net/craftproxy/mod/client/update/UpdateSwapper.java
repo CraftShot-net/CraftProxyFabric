@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * Uses only the JDK and no nested or anonymous classes: this single class file is all the helper process has.
  * <p>
- * Arguments: {@code <game pid> <old jar> <downloaded jar> <target jar>}.
+ * Arguments: {@code <game pid> <old jar> <downloaded jar> <target jar>}. On 1.8.9 the pid is not used.
  */
 public final class UpdateSwapper {
     private static final int ATTEMPTS = 120;
@@ -30,16 +30,23 @@ public final class UpdateSwapper {
             System.err.println("usage: UpdateSwapper <pid> <old jar> <new jar> <target jar>");
             System.exit(2);
         }
+        //? if >=1.13
         long pid = Long.parseLong(args[0]);
         Path oldJar = Paths.get(args[1]);
         Path newJar = Paths.get(args[2]);
         Path target = Paths.get(args[3]);
 
+        //? if >=1.13 {
         ProcessHandle game = ProcessHandle.of(pid).orElse(null);
         if (game != null) {
             // A game session can last many hours; there is nothing to do until it ends.
             game.onExit().get();
         }
+        //?} else {
+        /*// Java 8 has no ProcessHandle: the game holds the other end of our input, which closes when it is gone.
+        while (System.in.read() != -1) {
+        }
+        *///?}
 
         if (!Files.isRegularFile(newJar)) {
             System.err.println("[CraftProxy] Downloaded jar is missing, nothing to install.");

@@ -1,6 +1,6 @@
 package net.craftproxy.mod.platform;
 
-//? if forge {
+//? if forge && >=1.13 {
 /*import net.craftproxy.mod.CraftProxy;
 import net.craftproxy.mod.client.platform.ForgeClient;
 import net.minecraftforge.api.distmarker.Dist;
