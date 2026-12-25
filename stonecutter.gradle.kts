@@ -3,8 +3,6 @@ plugins {
 	alias(libs.plugins.loom.back.compat).apply(false)
 	alias(libs.plugins.neoforged.moddev).apply(false)
 	alias(libs.plugins.legacyforge.moddev).apply(false)
-	alias(libs.plugins.unimined).apply(false)
-	alias(libs.plugins.jvmdowngrader).apply(false)
 	alias(libs.plugins.jsonlang.postprocess).apply(false)
 	alias(libs.plugins.kotlin.jvm).apply(false)
 	alias(libs.plugins.devtools.ksp).apply(false)

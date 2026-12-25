@@ -11,8 +11,9 @@ import java.nio.file.Files
 // Minecraft imports are redirected to the adapters in src/legacy, which only this version compiles.
 plugins {
 	id("mod-platform")
-	id("xyz.wagyourtail.unimined")
-	id("xyz.wagyourtail.jvmdowngrader")
+	// Only here, not in stonecutter.gradle.kts: Unimined contains other versions of some Fabric Loom classes.
+	alias(libs.plugins.unimined)
+	alias(libs.plugins.jvmdowngrader)
 }
 
 stonecutter {
