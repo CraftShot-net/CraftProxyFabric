@@ -91,7 +91,8 @@ variables/secrets, see `.env.template`).
 
 ## License
 
-CC0-1.0
+All rights reserved, see [LICENSE](LICENSE). Playing with the mod, modpacks and videos are allowed; copying the code
+or publishing changed versions is not.
 
 The chat emoji are [Twemoji](https://github.com/jdecked/twemoji) (© Twitter and other contributors),
 licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).

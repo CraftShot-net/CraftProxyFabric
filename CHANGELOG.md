@@ -5,6 +5,7 @@
 - Minecraft 1.8.9 support (Forge): friends, chats, calls, world hosting, wardrobe, capes, badges, screenshots and CraftShot, together with friends on every other version.
 - New "Host World" menu in the pause menu instead of the greyed-out LAN button: start and stop hosting, copy the address, see who joined, teleport to players or kick them, allow commands for yourself or everyone, and set the default game mode.
 - If your account is banned, a notice on the title screen now tells you so, with the reason and the end of the ban as soon as CraftShot sends them, and a link to our Discord where you can create a ticket.
+- New license: all rights reserved instead of CC0. Playing, modpacks and videos stay allowed.
 
 ## 1.10.1
 
